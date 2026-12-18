@@ -174,6 +174,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
           <button class="btn btn-primary" onclick="triggerUnlock()">🔓 Lås opp dør (Test)</button>
           <button class="btn btn-secondary" onclick="triggerLock()">🔒 Lås dør (Test)</button>
+          <button class="btn btn-secondary" onclick="triggerLockGuard()">🛡️ Kjør låssjekk nå</button>
           <button class="btn btn-secondary" onclick="triggerSync()">🔄 Synkroniser reservasjoner nå</button>
           <button class="btn btn-secondary" onclick="testLockStatus()">🔋 Oppdater batteri over BLE</button>
         </div>
@@ -796,6 +797,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
       } catch (err) {
         showToast('Feil: ' + err.message, 'error');
+      }
+    }
+
+    async function triggerLockGuard() {
+      showToast('Kjører låssjekk og autolås-vakt...', 'info');
+      try {
+        const res = await fetch('/api/test/lock-guard', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Låssjekk fullført: ${data.auto_locked || 0} autolåst, ${(data.events || []).length} hendelser`, 'success');
+          loadStatus();
+        } else {
+          showToast('Låssjekk feilet: ' + (data.error || 'Ukjent feil'), 'error');
+        }
+      } catch (err) {
+        showToast('Låssjekk-feil: ' + err.message, 'error');
       }
     }
 
