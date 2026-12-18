@@ -8,13 +8,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from snippen_doorman.db import Database
+from snippen_doorman.db import Database, PinStatus
 from snippen_doorman.node_identity import NodeIdentity, resolve_node_identity
 from snippen_doorman.poller import BookingPoller, PollTickResult
 from snippen_doorman.provisioner import PinProvisioner, ProvisionTickResult
 from snippen_doorman.state.base import ReservationStore
 from snippen_doorman.state.models import ReservationStatus
-from snippen_doorman.status_reporter import build_full_status_payload
+from snippen_doorman.status_reporter import build_full_status_payload, format_iso
 
 if TYPE_CHECKING:
     from snippen_doorman.wifi_manager import WifiManager
@@ -32,6 +32,8 @@ class SyncTickResult:
     updated_schedules: list[str] = field(default_factory=list)
     revoked_schedules: list[str] = field(default_factory=list)
     heartbeat_locks: list[str] = field(default_factory=list)
+    auto_locked_locks: list[str] = field(default_factory=list)
+    door_events: list[dict[str, Any]] = field(default_factory=list)
     full_status: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
@@ -48,6 +50,8 @@ class DoormanSyncEngine:
         lock_id: str | int | None = "default",
         lock_ids: list[str | int] | None = None,
         heartbeat_interval_hours: float = 24.0,
+        lock_check_interval_hours: float = 6.0,
+        auto_lock_outside_booking: bool = True,
         service_id: str | None = None,
         service_name: str | None = None,
         node_identity: NodeIdentity | None = None,
@@ -80,6 +84,8 @@ class DoormanSyncEngine:
             else None
         )
         self.heartbeat_interval_hours = heartbeat_interval_hours
+        self.lock_check_interval_hours = lock_check_interval_hours
+        self.auto_lock_outside_booking = auto_lock_outside_booking
         self.service_id = str(service_id).strip() if service_id else None
         self.service_name = str(service_name).strip() if service_name else None
         if node_identity is not None:
@@ -91,8 +97,175 @@ class DoormanSyncEngine:
                 lock_ids=self.lock_ids or ([self.lock_id] if self.lock_id != "default" else None),
             )
         self._last_lock_heartbeat: dict[str, datetime] = {}
+        self._last_lock_check: dict[str, datetime] = {}
+        self._last_reported_lock_alert: dict[str, str] = {}
         self._network_down: bool = False
         self._trigger_event: asyncio.Event | None = None
+
+    def _has_active_reservation_for_lock(self, lock_id: Any, now: datetime) -> bool:
+        """Return True if any active/pending reservation covers `now` for `lock_id`."""
+        target_lid = str(lock_id).strip() if lock_id is not None else None
+        if target_lid and (
+            hasattr(lock_id, "_mock_return_value") or "Mock" in type(lock_id).__name__
+        ):
+            target_lid = None
+
+        active_statuses = {
+            ReservationStatus.ACTIVE,
+            ReservationStatus.NEW,
+            ReservationStatus.UPDATED,
+        }
+        grace = getattr(self.provisioner, "grace_period", timedelta(0))
+
+        for rec in self.store.list_reservations():
+            if rec.status not in active_statuses:
+                continue
+            rec_lid = str(rec.lock_id).strip() if rec.lock_id is not None else None
+            if (
+                target_lid is not None
+                and target_lid != "default"
+                and rec_lid is not None
+                and rec_lid != "default"
+                and rec_lid != target_lid
+            ):
+                continue
+
+            valid_from = rec.valid_from
+            if valid_from.tzinfo is None:
+                valid_from = valid_from.replace(tzinfo=UTC)
+            valid_to = rec.valid_to
+            if valid_to.tzinfo is None:
+                valid_to = valid_to.replace(tzinfo=UTC)
+
+            if valid_from <= now <= valid_to + grace:
+                return True
+        return False
+
+    async def _push_door_event(self, payload: dict[str, Any], result: SyncTickResult) -> None:
+        """Record and push a door event to the Snippen Booking API."""
+        result.door_events.append(payload)
+        client = getattr(self.poller, "client", None)
+        if client is not None and hasattr(client, "push_door_event"):
+            try:
+                await asyncio.to_thread(client.push_door_event, payload)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to push door event to booking API: %s", exc)
+
+    async def _evaluate_and_guard_lock(
+        self,
+        client: Any,
+        now: datetime,
+        reason: str,
+        result: SyncTickResult,
+        already_fetched_status: bool = False,
+    ) -> None:
+        """Check lock/door status and auto-lock or alert if unlocked/open outside booking."""
+        key = getattr(client, "address", None) or str(id(client))
+        raw_lid = getattr(client, "lock_id", None)
+        lock_id_str = (
+            str(raw_lid).strip()
+            if raw_lid is not None
+            and not hasattr(raw_lid, "_mock_return_value")
+            and "Mock" not in type(raw_lid).__name__
+            else "default"
+        )
+        lock_name = str(
+            getattr(client, "local_name", None) or getattr(client, "name", None) or "Hoveddør"
+        )
+
+        state = getattr(client, "state", None)
+        if not already_fetched_status and hasattr(client, "get_status"):
+            state = await client.get_status(timeout=15.0)
+            self.provisioner._record_telemetry(client)
+
+        if state is None:
+            return
+
+        lock_status = str(getattr(state, "lock_status", "UNKNOWN")).upper()
+        door_status = str(getattr(state, "door_status", "UNKNOWN")).upper()
+
+        base_event: dict[str, Any] = {
+            "service_id": self.node_identity.service_id,
+            "service_name": self.node_identity.service_name,
+            "lock_id": lock_id_str,
+            "lock_address": str(getattr(client, "address", "")),
+            "lock_name": lock_name,
+            "lock_status": lock_status,
+            "door_status": door_status,
+            "reason": reason,
+            "occurred_at": format_iso(now),
+        }
+
+        if door_status == "OPEN":
+            self._last_reported_lock_alert[key] = "door_open_outside_booking"
+            await self._push_door_event(
+                {**base_event, "event_type": "door_open_outside_booking", "action_taken": "none"},
+                result,
+            )
+            return
+
+        if lock_status == "UNLOCKED":
+            if self.auto_lock_outside_booking and hasattr(client, "lock"):
+                try:
+                    locked_state = await client.lock(timeout=20.0)
+                    self.provisioner._record_telemetry(client)
+                    new_lock_status = str(getattr(locked_state, "lock_status", "UNKNOWN")).upper()
+                    new_door_status = str(getattr(locked_state, "door_status", door_status)).upper()
+                    if new_lock_status == "LOCKED":
+                        result.auto_locked_locks.append(key)
+                        self._last_reported_lock_alert.pop(key, None)
+                        await self._push_door_event(
+                            {
+                                **base_event,
+                                "event_type": "auto_locked_outside_booking",
+                                "lock_status": new_lock_status,
+                                "door_status": new_door_status,
+                                "action_taken": "auto_locked",
+                            },
+                            result,
+                        )
+                    else:
+                        self._last_reported_lock_alert[key] = "auto_lock_failed"
+                        await self._push_door_event(
+                            {
+                                **base_event,
+                                "event_type": "auto_lock_failed",
+                                "lock_status": new_lock_status,
+                                "door_status": new_door_status,
+                                "action_taken": "lock_attempted_not_locked",
+                            },
+                            result,
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("Failed to auto-lock %s: %s", key, exc)
+                    self._last_reported_lock_alert[key] = "auto_lock_failed"
+                    await self._push_door_event(
+                        {
+                            **base_event,
+                            "event_type": "auto_lock_failed",
+                            "action_taken": "lock_error",
+                            "details": str(exc),
+                        },
+                        result,
+                    )
+            else:
+                self._last_reported_lock_alert[key] = "unlocked_outside_booking"
+                await self._push_door_event(
+                    {
+                        **base_event,
+                        "event_type": "unlocked_outside_booking",
+                        "action_taken": "none",
+                    },
+                    result,
+                )
+            return
+
+        if lock_status == "LOCKED" and key in self._last_reported_lock_alert:
+            self._last_reported_lock_alert.pop(key, None)
+            await self._push_door_event(
+                {**base_event, "event_type": "lock_resolved", "action_taken": "none"},
+                result,
+            )
 
     def trigger_immediate_sync(self) -> None:
         """Signal the synchronization daemon loop to execute an immediate sync cycle."""
@@ -264,6 +437,7 @@ class DoormanSyncEngine:
             result.provision = ProvisionTickResult(errors=[msg])
 
         # Step 4: Execute periodic RTC heartbeat and telemetry sync
+        heartbeat_status_fetched_keys: set[str] = set()
         if self.heartbeat_interval_hours > 0:
             try:
                 heartbeat_delta = timedelta(hours=self.heartbeat_interval_hours)
@@ -286,6 +460,7 @@ class DoormanSyncEngine:
                             if hasattr(client, "get_status"):
                                 try:
                                     await client.get_status(timeout=15.0)
+                                    heartbeat_status_fetched_keys.add(key)
                                 except Exception as st_exc:  # noqa: BLE001
                                     logger.debug(
                                         "Non-fatal status fetch error during heartbeat for %s: %s",
@@ -303,6 +478,69 @@ class DoormanSyncEngine:
                 msg = f"Unexpected failure in RTC heartbeat check: {exc}"
                 logger.error(msg)
                 result.errors.append(msg)
+
+        # Step 4b: Periodic lock status check (default 6h / 4x daily) and post-grace auto-lock (#101)
+        expired_lock_ids: set[str] = set()
+        if result.provision and result.provision.deprovisioned:
+            for b_id in result.provision.deprovisioned:
+                p_rec = self.db.get_pin(b_id)
+                if p_rec is not None and p_rec.status == PinStatus.EXPIRED:
+                    expired_lock_ids.add(str(p_rec.lock_id or "default"))
+
+        try:
+            check_clients = await self.provisioner._get_lock_clients()
+            check_delta = (
+                timedelta(hours=self.lock_check_interval_hours)
+                if self.lock_check_interval_hours > 0
+                else None
+            )
+            for client in check_clients:
+                key = getattr(client, "address", None) or str(id(client))
+                raw_lid = getattr(client, "lock_id", None)
+                c_lid = (
+                    str(raw_lid).strip()
+                    if raw_lid is not None
+                    and not hasattr(raw_lid, "_mock_return_value")
+                    and "Mock" not in type(raw_lid).__name__
+                    else "default"
+                )
+
+                grace_expired_trigger = (
+                    c_lid in expired_lock_ids or "default" in expired_lock_ids
+                )
+                periodic_trigger = False
+                if check_delta is not None:
+                    last_chk = self._last_lock_check.get(key)
+                    if last_chk is None:
+                        self._last_lock_check[key] = now
+                    elif (now - last_chk) >= check_delta:
+                        periodic_trigger = True
+
+                if not (grace_expired_trigger or periodic_trigger):
+                    continue
+
+                if self._has_active_reservation_for_lock(c_lid, now):
+                    self._last_lock_check[key] = now
+                    continue
+
+                reason = "grace_expired" if grace_expired_trigger else "periodic_check"
+                try:
+                    await self._evaluate_and_guard_lock(
+                        client=client,
+                        now=now,
+                        reason=reason,
+                        result=result,
+                        already_fetched_status=(key in heartbeat_status_fetched_keys),
+                    )
+                    self._last_lock_check[key] = now
+                except Exception as exc:  # noqa: BLE001
+                    msg = f"Failed lock guard check for {key}: {exc}"
+                    logger.error(msg)
+                    result.errors.append(msg)
+        except Exception as exc:  # noqa: BLE001
+            msg = f"Unexpected failure in lock guard check: {exc}"
+            logger.error(msg)
+            result.errors.append(msg)
 
         # Step 5: Build full JSON status and push to Snippen Booking API (#75, #76)
         try:

@@ -270,3 +270,36 @@ def test_push_door_status(client):
         assert req.get_method() == "POST"
         assert req.full_url == "https://example.com/wp-json/snippen/v1/door/status"
         assert json.loads(req.data.decode("utf-8")) == payload
+
+
+def test_push_door_event(client):
+    mock_resp = MagicMock()
+    mock_resp.status = 200
+    mock_resp.read.return_value = json.dumps({"success": True, "alert_sent": True}).encode("utf-8")
+    mock_resp.__enter__.return_value = mock_resp
+
+    payload = {"event_type": "auto_locked_outside_booking", "lock_id": "1"}
+    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_urlopen:
+        res = client.push_door_event(payload)
+        assert res is not None
+        assert res["success"] is True
+        req = mock_urlopen.call_args[0][0]
+        assert req.get_method() == "POST"
+        assert req.full_url == "https://example.com/wp-json/snippen/v1/door/events"
+        assert json.loads(req.data.decode("utf-8")) == payload
+
+
+def test_push_door_event_ignores_404(client):
+    import io
+    import urllib.error
+
+    err = urllib.error.HTTPError(
+        url="https://example.com/wp-json/snippen/v1/door/events",
+        code=404,
+        msg="Not Found",
+        hdrs=None,  # type: ignore[arg-type]
+        fp=io.BytesIO(b'{"code":"rest_no_route"}'),
+    )
+    with patch("urllib.request.urlopen", side_effect=err):
+        res = client.push_door_event({"event_type": "auto_locked_outside_booking"})
+        assert res is None
