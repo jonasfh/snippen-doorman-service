@@ -387,10 +387,9 @@ async def run_service_command(
     except ValueError:
         lock_check_interval_hours = 6.0
 
-    auto_lock_outside_booking = (
-        os.environ.get("SNIPPEN_DOORMAN_AUTO_LOCK_OUTSIDE_BOOKING", "true").strip().lower()
-        not in ("0", "false", "no", "off")
-    )
+    auto_lock_outside_booking = os.environ.get(
+        "SNIPPEN_DOORMAN_AUTO_LOCK_OUTSIDE_BOOKING", "true"
+    ).strip().lower() not in ("0", "false", "no", "off")
 
     client = SnippenBookingClient(
         api_url=api_url, api_token=api_token, timeout_seconds=timeout_seconds

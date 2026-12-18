@@ -538,9 +538,7 @@ class DoormanSyncEngine:
                     else "default"
                 )
 
-                grace_expired_trigger = (
-                    c_lid in expired_lock_ids or "default" in expired_lock_ids
-                )
+                grace_expired_trigger = c_lid in expired_lock_ids or "default" in expired_lock_ids
                 periodic_trigger = False
                 if check_delta is not None:
                     last_chk = self._last_lock_check.get(key)
