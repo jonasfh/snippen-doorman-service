@@ -41,6 +41,8 @@ class DoormanConfig:
     grace_period_minutes: int = 15
     sync_interval_seconds: float = 60.0
     heartbeat_interval_hours: float = 24.0
+    lock_check_interval_hours: float = 6.0
+    auto_lock_outside_booking: bool = True
     guest_slot_min: int = 3
     guest_slot_max: int = 9
     gpio_button_pin: int = 26
@@ -121,6 +123,14 @@ class ConfigManager:
             heartbeat_hours = 24.0
 
         try:
+            lock_check_hours = float(get_val("SNIPPEN_DOORMAN_LOCK_CHECK_INTERVAL_HOURS", "6.0"))
+        except ValueError:
+            lock_check_hours = 6.0
+
+        auto_lock_raw = get_val("SNIPPEN_DOORMAN_AUTO_LOCK_OUTSIDE_BOOKING", "true").lower()
+        auto_lock_outside_booking = auto_lock_raw not in ("0", "false", "no", "off")
+
+        try:
             slot_min = int(get_val("SNIPPEN_GUEST_SLOT_MIN", "3"))
         except ValueError:
             slot_min = 3
@@ -194,6 +204,8 @@ class ConfigManager:
             grace_period_minutes=grace_period,
             sync_interval_seconds=sync_interval,
             heartbeat_interval_hours=heartbeat_hours,
+            lock_check_interval_hours=lock_check_hours,
+            auto_lock_outside_booking=auto_lock_outside_booking,
             guest_slot_min=slot_min,
             guest_slot_max=slot_max,
             gpio_button_pin=gpio_pin,
@@ -213,6 +225,8 @@ class ConfigManager:
             "grace_period_minutes": cfg.grace_period_minutes,
             "sync_interval_seconds": cfg.sync_interval_seconds,
             "heartbeat_interval_hours": cfg.heartbeat_interval_hours,
+            "lock_check_interval_hours": cfg.lock_check_interval_hours,
+            "auto_lock_outside_booking": cfg.auto_lock_outside_booking,
             "guest_slot_min": cfg.guest_slot_min,
             "guest_slot_max": cfg.guest_slot_max,
             "gpio_button_pin": cfg.gpio_button_pin,
@@ -312,6 +326,26 @@ class ConfigManager:
                 new_env_entries["SNIPPEN_DOORMAN_HEARTBEAT_INTERVAL_HOURS"] = str(hb)
             except (ValueError, TypeError):
                 errors.append("Heartbeat-intervall må være 0 eller et positivt tall.")
+
+        if "lock_check_interval_hours" in updates:
+            try:
+                lci = float(updates["lock_check_interval_hours"])
+                if lci < 0:
+                    raise ValueError
+                new_env_entries["SNIPPEN_DOORMAN_LOCK_CHECK_INTERVAL_HOURS"] = str(lci)
+            except (ValueError, TypeError):
+                errors.append("Låssjekk-intervall må være 0 eller et positivt tall.")
+
+        if "auto_lock_outside_booking" in updates:
+            val = updates["auto_lock_outside_booking"]
+            enabled = (
+                val
+                if isinstance(val, bool)
+                else str(val).strip().lower() not in ("0", "false", "no", "off")
+            )
+            new_env_entries["SNIPPEN_DOORMAN_AUTO_LOCK_OUTSIDE_BOOKING"] = (
+                "true" if enabled else "false"
+            )
 
         if "gpio_button_pin" in updates:
             try:

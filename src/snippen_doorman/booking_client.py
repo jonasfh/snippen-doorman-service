@@ -332,3 +332,29 @@ class SnippenBookingClient:
         """
         res = self._request("POST", "status", payload=status_payload)
         return res if isinstance(res, dict) else {"success": True}
+
+    def push_door_event(self, event_payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Push a lock/door event (e.g., auto-lock or unlocked door) to Snippen Booking.
+
+        Endpoint: POST /wp-json/snippen/v1/door/events
+
+        Returns None without raising if the remote endpoint returns HTTP 404/405
+        (for example when running against an older snippen-booking version).
+
+        Args:
+            event_payload: Event JSON payload.
+
+        Returns:
+            Server response dictionary, or None if endpoint is unavailable.
+        """
+        try:
+            res = self._request("POST", "events", payload=event_payload)
+        except BookingApiError as exc:
+            if exc.status_code in (404, 405):
+                logger.info(
+                    "Door events endpoint not available (HTTP %s); skipping event push.",
+                    exc.status_code,
+                )
+                return None
+            raise
+        return res if isinstance(res, dict) else {"success": True}

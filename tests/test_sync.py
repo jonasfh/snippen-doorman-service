@@ -32,9 +32,12 @@ class FakeLockClient:
         self.add_pin_calls: list[dict] = []
         self.delete_pin_calls: list[dict] = []
         self.set_rtc_calls: list[datetime | int | None] = []
+        self.get_status_calls: int = 0
+        self.lock_calls: int = 0
         self.fail_add_pin = False
         self.fail_delete_pin = False
         self.fail_set_rtc = False
+        self.fail_lock = False
         self.battery = 88
         self.lock_status = "LOCKED"
         self.door_status = "CLOSED"
@@ -82,6 +85,17 @@ class FakeLockClient:
             raise TimeoutError(f"BLE connection timeout to {self.address}")
         self.set_rtc_calls.append(timestamp)
         return int(timestamp.timestamp()) if isinstance(timestamp, datetime) else 1234567890
+
+    async def get_status(self, timeout: float = 15.0) -> YaleLockState:
+        self.get_status_calls += 1
+        return self.state
+
+    async def lock(self, timeout: float = 20.0) -> YaleLockState:
+        if self.fail_lock:
+            raise TimeoutError(f"BLE connection timeout to {self.address}")
+        self.lock_calls += 1
+        self.lock_status = "LOCKED"
+        return self.state
 
     async def disconnect(self) -> None:
         pass
@@ -1067,3 +1081,99 @@ async def test_sync_engine_run_loop_offline_adaptive_and_wifi_rescan(sync_env) -
 
     assert sync_calls >= 2
     assert mock_wifi.rescan.called
+
+
+@pytest.mark.asyncio
+async def test_sync_engine_periodic_lock_check_autolocks_unlocked_door(sync_env):
+    """Test periodic lock check (6h) auto-locks unlocked closed door and pushes event (#101)."""
+    now = datetime(2026, 11, 1, 8, 0, tzinfo=UTC)
+    fake_client = sync_env["lock"]
+    booking_client = sync_env["booking_client"]
+    engine = sync_env["engine"]
+    engine.lock_check_interval_hours = 6.0
+    engine.heartbeat_interval_hours = 24.0
+    booking_client.fetch_bookings.return_value = []
+
+    # Tick 1: baseline initialized without disturbing lock
+    res1 = await engine.sync_once(now=now)
+    assert fake_client.get_status_calls == 0
+    assert res1.auto_locked_locks == []
+
+    # Tick 2 at +3h: not yet due
+    await engine.sync_once(now=now + timedelta(hours=3))
+    assert fake_client.get_status_calls == 0
+
+    # Tick 3 at +6h: lock is UNLOCKED + CLOSED -> auto-locks and pushes event
+    fake_client.lock_status = "UNLOCKED"
+    fake_client.door_status = "CLOSED"
+    res3 = await engine.sync_once(now=now + timedelta(hours=6))
+
+    assert fake_client.get_status_calls == 1
+    assert fake_client.lock_calls == 1
+    assert fake_client.lock_status == "LOCKED"
+    assert fake_client.address in res3.auto_locked_locks
+    assert len(res3.door_events) == 1
+    assert res3.door_events[0]["event_type"] == "auto_locked_outside_booking"
+    assert booking_client.push_door_event.called
+
+
+@pytest.mark.asyncio
+async def test_sync_engine_periodic_lock_check_skips_active_booking(sync_env):
+    """Test periodic lock check does not auto-lock during active booking + grace (#101)."""
+    now = datetime(2026, 11, 1, 8, 0, tzinfo=UTC)
+    fake_client = sync_env["lock"]
+    booking_client = sync_env["booking_client"]
+    engine = sync_env["engine"]
+    engine.lock_check_interval_hours = 6.0
+
+    # Tick 1: baseline
+    booking_client.fetch_bookings.return_value = []
+    await engine.sync_once(now=now)
+
+    # Active booking covering now + 6h
+    t_check = now + timedelta(hours=6)
+    booking_client.fetch_bookings.return_value = [
+        RemoteBooking(
+            id="active_b1",
+            start_time=t_check - timedelta(hours=1),
+            end_time=t_check + timedelta(hours=1),
+            door_code="123456",
+        )
+    ]
+    fake_client.lock_status = "UNLOCKED"
+    res = await engine.sync_once(now=t_check)
+
+    assert fake_client.lock_calls == 0
+    assert res.auto_locked_locks == []
+    assert res.door_events == []
+
+
+@pytest.mark.asyncio
+async def test_sync_engine_post_grace_door_open_alerts_without_locking(sync_env):
+    """Test post-grace check alerts when door is physically OPEN without calling lock() (#101)."""
+    now = datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
+    fake_client = sync_env["lock"]
+    booking_client = sync_env["booking_client"]
+    engine = sync_env["engine"]
+    engine.lock_check_interval_hours = 6.0
+
+    # Provision booking ending at 12:00 (grace_period is 15m in sync_env)
+    booking = RemoteBooking(
+        id="grace_b1",
+        start_time=now,
+        end_time=now + timedelta(hours=2),
+        door_code="654321",
+    )
+    booking_client.fetch_bookings.return_value = [booking]
+    res1 = await engine.sync_once(now=now)
+    assert "grace_b1" in res1.provision.activated
+
+    # Advance past end_time + grace_period (12:20), door is physically OPEN
+    fake_client.lock_status = "UNLOCKED"
+    fake_client.door_status = "OPEN"
+    res2 = await engine.sync_once(now=now + timedelta(hours=2, minutes=20))
+
+    assert "grace_b1" in res2.provision.deprovisioned
+    assert fake_client.get_status_calls >= 1
+    assert fake_client.lock_calls == 0
+    assert any(ev["event_type"] == "door_open_outside_booking" for ev in res2.door_events)

@@ -380,6 +380,18 @@ async def run_service_command(
     except ValueError:
         heartbeat_interval_hours = 24.0
 
+    try:
+        lock_check_interval_hours = float(
+            os.environ.get("SNIPPEN_DOORMAN_LOCK_CHECK_INTERVAL_HOURS", "6.0")
+        )
+    except ValueError:
+        lock_check_interval_hours = 6.0
+
+    auto_lock_outside_booking = (
+        os.environ.get("SNIPPEN_DOORMAN_AUTO_LOCK_OUTSIDE_BOOKING", "true").strip().lower()
+        not in ("0", "false", "no", "off")
+    )
+
     client = SnippenBookingClient(
         api_url=api_url, api_token=api_token, timeout_seconds=timeout_seconds
     )
@@ -397,6 +409,8 @@ async def run_service_command(
         db=db,
         lock_ids=lock_ids if lock_ids else None,
         heartbeat_interval_hours=heartbeat_interval_hours,
+        lock_check_interval_hours=lock_check_interval_hours,
+        auto_lock_outside_booking=auto_lock_outside_booking,
         node_identity=node_identity,
         wifi_manager=wifi_mgr,
     )

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0] - 2026-12-18
+
+### Added
+- Lagt til periodisk låsestatus-sjekk (standard hver 6. time / 4 ganger i døgnet) og autolås ved utløpt grace-periode når ingen aktiv reservasjon finnes på låsen (#101).
+- Lagt til `BookingClient.push_door_event()` mot `POST /wp-json/snippen/v1/door/events` for rapportering av `auto_locked_outside_booking`, `auto_lock_failed`, `door_open_outside_booking`, `unlocked_outside_booking` og `lock_resolved` (#101).
+
 ## [0.25.2] - 2026-11-14
 
 ### Added
