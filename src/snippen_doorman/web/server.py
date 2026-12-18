@@ -755,6 +755,39 @@ class DoormanWebServer:
                         self._send_json(500, {"success": False, "error": str(exc)})
                     return
 
+                if self.path == "/api/test/lock-guard":
+                    if not parent.sync_engine:
+                        self._send_json(
+                            400,
+                            {
+                                "success": False,
+                                "error": "Synkroniseringsmotor kjører ikke i denne prosessen.",
+                            },
+                        )
+                        return
+                    parent.record_event("Kjører manuell låsestatus-sjekk og autolås-vakt...")
+                    try:
+                        res = parent.run_coroutine(
+                            parent.sync_engine.run_lock_guard_now(), timeout=40.0
+                        )
+                        parent.record_event(
+                            f"Låssjekk fullført: {len(res.auto_locked_locks)} autolåst, {len(res.door_events)} hendelser"
+                        )
+                        self._send_json(
+                            200,
+                            {
+                                "success": True,
+                                "auto_locked": len(res.auto_locked_locks),
+                                "events": res.door_events,
+                                "errors": res.errors,
+                            },
+                        )
+                    except Exception as exc:
+                        logger.exception("Feil under manuell låssjekk")
+                        parent.record_event(f"Låssjekk feilet: {exc}")
+                        self._send_json(500, {"success": False, "error": str(exc)})
+                    return
+
                 if self.path == "/api/sync":
                     if not parent.sync_engine:
                         self._send_json(

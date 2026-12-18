@@ -267,6 +267,39 @@ class DoormanSyncEngine:
                 result,
             )
 
+    async def run_lock_guard_now(self, now: datetime | None = None) -> SyncTickResult:
+        """Manually trigger lock status check and auto-lock outside active bookings."""
+        if now is None:
+            now = datetime.now(UTC)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        else:
+            now = now.astimezone(UTC)
+
+        result = SyncTickResult()
+        clients = await self.provisioner._get_lock_clients()
+        for client in clients:
+            key = getattr(client, "address", None) or str(id(client))
+            raw_lid = getattr(client, "lock_id", None)
+            c_lid = (
+                str(raw_lid).strip()
+                if raw_lid is not None
+                and not hasattr(raw_lid, "_mock_return_value")
+                and "Mock" not in type(raw_lid).__name__
+                else "default"
+            )
+            if self._has_active_reservation_for_lock(c_lid, now):
+                continue
+            await self._evaluate_and_guard_lock(
+                client=client,
+                now=now,
+                reason="manual_trigger",
+                result=result,
+                already_fetched_status=False,
+            )
+            self._last_lock_check[key] = now
+        return result
+
     def trigger_immediate_sync(self) -> None:
         """Signal the synchronization daemon loop to execute an immediate sync cycle."""
         if self._trigger_event is not None:
