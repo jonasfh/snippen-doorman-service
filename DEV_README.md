@@ -29,9 +29,11 @@ snippen-doorman-service/
 │   ├── README.md             # Documentation overview
 │   ├── architecture.md       # High-level architecture and design principles
 │   └── production_roadmap.md # Production roadmap and implementation plan
-├── firmware/                 # Embedded or hardware integration code (optional)
+├── firmware/                 # Embedded or hardware integration code
+│   └── micropython/          # ESP32-S3 / Lilygo MicroPython firmware (yale_ble, store, sync_engine, ble_config)
 ├── scripts/                  # Development & formatting utilities
 │   ├── build_release.py      # Release packaging and SHA-256 checksum generation tool
+│   ├── deploy_firmware.py    # Automated ESP32 MicroPython deployment & serial monitor tool
 │   ├── format.py             # Whitespace & file formatting tool
 │   ├── install_pi.sh         # Automated installer script for Raspberry Pi
 │   ├── validate_pr.py        # PR SemVer & changelog validation tool
