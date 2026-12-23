@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Oppdatert `.agents/common-agent-instructions`-submodulen til `9c5495a` (`jonasfh/common-agent-instructions#10`).
 
+## [0.27.2] - 2026-12-23
+
+### Fixed
+- Filtrerer Web Bluetooth-enhetsvelgeren i `tools/web-config/` til `Snippen`-enheter og GATT-service UUID som standard (`Vis alle Bluetooth-enheter` er nå avhuket som standard) (#108).
+
 ## [0.27.0] - 2026-12-23
 
 ### Added
