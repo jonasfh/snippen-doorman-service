@@ -520,6 +520,7 @@ class MockURequests:
         self.requests_log: list[dict[str, Any]] = []
         self.get_handler: Any = None
         self.post_handler: Any = None
+        self.patch_handler: Any = None
 
     def get(self, url: str, headers: dict | None = None, **kwargs: Any) -> MockResponse:
         self.requests_log.append(
@@ -549,6 +550,28 @@ class MockURequests:
         )
         if self.post_handler:
             return self.post_handler(url, headers, data=data, json=json, **kwargs)
+        return MockResponse(200, json_data={"success": True})
+
+    def patch(
+        self,
+        url: str,
+        headers: dict | None = None,
+        data: Any = None,
+        json: Any = None,
+        **kwargs: Any,
+    ) -> MockResponse:
+        self.requests_log.append(
+            {
+                "method": "PATCH",
+                "url": url,
+                "headers": headers,
+                "data": data,
+                "json": json,
+                "kwargs": kwargs,
+            }
+        )
+        if self.patch_handler:
+            return self.patch_handler(url, headers, data=data, json=json, **kwargs)
         return MockResponse(200, json_data={"success": True})
 
 
@@ -619,6 +642,7 @@ class MicroPythonEnvironment:
         urequests_mod = types.ModuleType("urequests")
         urequests_mod.get = self.mock_urequests.get  # type: ignore[attr-defined]
         urequests_mod.post = self.mock_urequests.post  # type: ignore[attr-defined]
+        urequests_mod.patch = self.mock_urequests.patch  # type: ignore[attr-defined]
         sys.modules["urequests"] = urequests_mod
 
         # Provide uos, uhashlib, ubinascii, cryptolib
