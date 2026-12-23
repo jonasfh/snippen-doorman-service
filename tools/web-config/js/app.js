@@ -187,6 +187,9 @@ el.btnScanWifi.addEventListener('click', async () => {
     el.wifiList.innerHTML = '<button class="btn btn-secondary" type="button">Snippen-Demo (-48 dBm)</button>';
     return;
   }
+  el.btnScanWifi.disabled = true;
+  el.btnScanWifi.textContent = 'Skanner...';
+  showFeedback('Skanner etter 2.4 GHz WiFi-nettverk...', 'info');
   try {
     const res = await bleClient.sendCommand('SCAN_WIFI');
     el.wifiList.innerHTML = '';
@@ -199,8 +202,12 @@ el.btnScanWifi.addEventListener('click', async () => {
       btn.onclick = () => { el.wifiSsid.value = net.ssid; };
       el.wifiList.appendChild(btn);
     });
+    showFeedback(`Fant ${(res.networks || []).length} WiFi-nettverk.`, 'success');
   } catch (err) {
     showFeedback(`WiFi-skann feilet: ${err.message}`, 'error');
+  } finally {
+    el.btnScanWifi.disabled = false;
+    el.btnScanWifi.textContent = 'Skann WiFi-nettverk';
   }
 });
 
@@ -215,16 +222,28 @@ el.btnConnectWifi.addEventListener('click', async () => {
     showFeedback(`Simulator: WiFi '${ssid}' lagret.`, 'success');
     return;
   }
+  el.btnConnectWifi.disabled = true;
+  el.btnConnectWifi.textContent = 'Tester & lagrer...';
+  showFeedback(`Tester WiFi-tilkobling til '${ssid}'...`, 'info');
   try {
     const res = await bleClient.sendCommand('TEST_WIFI', { ssid, password }, 20000);
     if (res.connected) {
       await bleClient.writeConfig({ wifi_ssid: ssid, wifi_password: password });
       showFeedback(`WiFi tilkoblet (${res.ip}) og lagret!`, 'success');
+      try {
+        const st = await bleClient.sendCommand('GET_STATUS');
+        renderStatus(st);
+      } catch {
+        // ignore status refresh error
+      }
     } else {
       showFeedback(`WiFi-test feilet: ${res.message || 'ukjent feil'}`, 'error');
     }
   } catch (err) {
     showFeedback(`WiFi-oppsett feilet: ${err.message}`, 'error');
+  } finally {
+    el.btnConnectWifi.disabled = false;
+    el.btnConnectWifi.textContent = 'Test & Lagre WiFi';
   }
 });
 
