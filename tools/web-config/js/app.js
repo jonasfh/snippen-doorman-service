@@ -1,171 +1,249 @@
-import {
-  SnippenBLEClient,
-  MockSnippenBLEClient,
-  isWebBluetoothSupported,
-} from './ble.js';
+import { SnippenBLEClient, isWebBluetoothSupported } from './ble.js';
 
-let client = new SnippenBLEClient();
-let isSimulator = false;
+const bleClient = new SnippenBLEClient();
 
-// DOM references
-const btnConnect = document.getElementById('btn-connect');
-const btnDisconnect = document.getElementById('btn-disconnect');
-const statusPill = document.getElementById('status-pill');
-const statusLabel = document.getElementById('status-label');
-const wifiCard = document.getElementById('wifi-card');
-const btnScanWifi = document.getElementById('btn-scan-wifi');
-const wifiList = document.getElementById('wifi-list');
-const wifiSsidInput = document.getElementById('wifi-ssid');
-const wifiPasswordInput = document.getElementById('wifi-password');
-const btnConnectWifi = document.getElementById('btn-connect-wifi');
-const feedbackBanner = document.getElementById('feedback');
-const dashboardCard = document.getElementById('dashboard-card');
-const dashboardLink = document.getElementById('dashboard-link');
-const btnApplyExit = document.getElementById('btn-apply-exit');
-const simCheckbox = document.getElementById('sim-mode');
-const acceptAllCheckbox = document.getElementById('accept-all-devices');
+const el = {
+  simMode: document.getElementById('sim-mode'),
+  acceptAll: document.getElementById('accept-all-devices'),
+  btnConnect: document.getElementById('btn-connect'),
+  btnDisconnect: document.getElementById('btn-disconnect'),
+  statusPill: document.getElementById('status-pill'),
+  statusLabel: document.getElementById('status-label'),
+  feedback: document.getElementById('feedback'),
+  liveStatusCard: document.getElementById('live-status-card'),
+  liveStatusGrid: document.getElementById('live-status-grid'),
+  btnRefreshStatus: document.getElementById('btn-refresh-status'),
+  btnFetchLogs: document.getElementById('btn-fetch-logs'),
+  logsOutput: document.getElementById('logs-output'),
+  wifiCard: document.getElementById('wifi-card'),
+  btnScanWifi: document.getElementById('btn-scan-wifi'),
+  wifiList: document.getElementById('wifi-list'),
+  wifiSsid: document.getElementById('wifi-ssid'),
+  wifiPassword: document.getElementById('wifi-password'),
+  btnConnectWifi: document.getElementById('btn-connect-wifi'),
+  doormanCard: document.getElementById('doorman-card'),
+  apiBaseUrl: document.getElementById('api-base-url'),
+  apiToken: document.getElementById('api-token'),
+  lockId: document.getElementById('lock-id'),
+  locksList: document.getElementById('locks-list'),
+  newLockName: document.getElementById('new-lock-name'),
+  newLockMac: document.getElementById('new-lock-mac'),
+  newLockKey: document.getElementById('new-lock-key'),
+  newLockSlot: document.getElementById('new-lock-slot'),
+  btnAddLock: document.getElementById('btn-add-lock'),
+  btnSaveDoorman: document.getElementById('btn-save-doorman'),
+  dashboardCard: document.getElementById('dashboard-card'),
+};
 
-function showFeedback(msg, isSuccess = true) {
-  feedbackBanner.textContent = msg;
-  feedbackBanner.className = `feedback-banner ${isSuccess ? 'success' : 'error'}`;
+let currentLocks = [];
+let simConnected = false;
+
+function showFeedback(msg, type = 'info') {
+  el.feedback.textContent = msg;
+  el.feedback.className = `feedback-banner ${type}`;
+  el.feedback.style.display = 'block';
 }
 
-function clearFeedback() {
-  feedbackBanner.style.display = 'none';
+function setConnectedUI(connected, label = 'Tilkoblet') {
+  el.statusLabel.textContent = connected ? label : 'Frakoblet';
+  el.statusPill.classList.toggle('connected', connected);
+  el.btnConnect.style.display = connected ? 'none' : 'block';
+  el.btnDisconnect.style.display = connected ? 'block' : 'none';
+  el.liveStatusCard.style.display = connected ? 'block' : 'none';
+  el.wifiCard.style.display = connected ? 'block' : 'none';
+  el.doormanCard.style.display = connected ? 'block' : 'none';
 }
 
-function setupClientEvents(cli) {
-  cli.addEventListener('connected', (e) => {
-    statusPill.className = 'pill connected';
-    statusLabel.textContent = e.detail.deviceName;
-    btnConnect.style.display = 'none';
-    btnDisconnect.style.display = 'block';
-    wifiCard.style.display = 'block';
-    showFeedback(`Tilkoblet til ${e.detail.deviceName} over BLE`, true);
-  });
-
-  cli.addEventListener('disconnected', () => {
-    statusPill.className = 'pill';
-    statusLabel.textContent = 'Frakoblet';
-    btnConnect.style.display = 'block';
-    btnDisconnect.style.display = 'none';
-    wifiCard.style.display = 'none';
-    dashboardCard.style.display = 'none';
-  });
-
-  cli.addEventListener('status', (e) => {
-    const data = e.detail;
-    if (data.ip) {
-      showDashboardPrompt(data.ip);
-    }
-  });
-}
-
-function showDashboardPrompt(ip) {
-  dashboardCard.style.display = 'block';
-  const url = `http://${ip}:8080`;
-  dashboardLink.href = url;
-  dashboardLink.textContent = `Åpne Dashboard (${url})`;
-}
-
-if (simCheckbox) {
-  simCheckbox.addEventListener('change', (e) => {
-    isSimulator = e.target.checked;
-    if (client.isConnected) {
-      client.disconnect();
-    }
-    client = isSimulator ? new MockSnippenBLEClient() : new SnippenBLEClient();
-    setupClientEvents(client);
-    showFeedback(isSimulator ? 'Simulator-modus aktivert' : 'Ekte BLE-modus aktivert', true);
+function renderLocks() {
+  el.locksList.innerHTML = '';
+  currentLocks.forEach((lk, idx) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:0.5rem;background:#f8fafc;border-radius:0.375rem;border:1px solid #e2e8f0;';
+    row.innerHTML = `<div><strong>${lk.name || 'Lås'}</strong><br><small>${lk.ble_mac} (slot ${lk.key_slot ?? 1})</small></div>`;
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn btn-danger';
+    delBtn.style.cssText = 'width:auto;padding:0.25rem 0.6rem;font-size:0.8rem;';
+    delBtn.textContent = 'Fjern';
+    delBtn.onclick = () => {
+      currentLocks.splice(idx, 1);
+      renderLocks();
+    };
+    row.appendChild(delBtn);
+    el.locksList.appendChild(row);
   });
 }
 
-setupClientEvents(client);
-
-btnConnect.addEventListener('click', async () => {
-  clearFeedback();
-  try {
-    btnConnect.disabled = true;
-    btnConnect.textContent = 'Kobler til...';
-    const acceptAll = acceptAllCheckbox ? acceptAllCheckbox.checked : true;
-    await client.connect({ acceptAllDevices: acceptAll });
-  } catch (err) {
-    showFeedback(`Tilkobling feilet: ${err.message}`, false);
-  } finally {
-    btnConnect.disabled = false;
-    btnConnect.textContent = 'Koble til Doorman Gateway';
+function applyConfigToForm(cfg) {
+  if (!cfg) return;
+  if (cfg.wifi_ssid !== undefined) el.wifiSsid.value = cfg.wifi_ssid;
+  if (cfg.snippen_api_base_url !== undefined) el.apiBaseUrl.value = cfg.snippen_api_base_url;
+  if (cfg.lock_id !== undefined) el.lockId.value = cfg.lock_id;
+  if (Array.isArray(cfg.locks)) {
+    currentLocks = cfg.locks;
+    renderLocks();
   }
-});
+}
 
-btnDisconnect.addEventListener('click', () => {
-  client.disconnect();
-});
+function renderStatus(st) {
+  el.liveStatusGrid.innerHTML = `
+    <div><strong>Firmware:</strong> ${st.version || 'ukjent'}</div>
+    <div><strong>WiFi:</strong> ${st.wifi_connected ? `Tilkoblet (${st.ip || ''})` : 'Ikke tilkoblet'}</div>
+    <div><strong>Lock ID:</strong> ${st.lock_id || '(ikke satt)'} | <strong>Låser:</strong> ${st.locks_count ?? currentLocks.length}</div>
+  `;
+}
 
-btnScanWifi.addEventListener('click', async () => {
-  btnScanWifi.disabled = true;
-  btnScanWifi.textContent = 'Skanner...';
-  wifiList.innerHTML = '';
-  try {
-    const res = await client.scanWifi();
-    const networks = res.networks || [];
-    if (networks.length === 0) {
-      wifiList.innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">Ingen nettverk funnet.</div>';
-    } else {
-      networks.forEach((net) => {
-        const item = document.createElement('div');
-        item.className = 'network-item';
-        item.innerHTML = `
-          <span class="network-name">${net.ssid}</span>
-          <span class="network-meta">${net.signal || ''}% • ${net.security || 'Åpen'}</span>
-        `;
-        item.addEventListener('click', () => {
-          wifiSsidInput.value = net.ssid;
-          wifiPasswordInput.focus();
-        });
-        wifiList.appendChild(item);
-      });
-    }
-  } catch (err) {
-    showFeedback(`Skanning feilet: ${err.message}`, false);
-  } finally {
-    btnScanWifi.disabled = false;
-    btnScanWifi.textContent = 'Skann WiFi-nettverk';
-  }
-});
-
-btnConnectWifi.addEventListener('click', async () => {
-  const ssid = wifiSsidInput.value.trim();
-  const pwd = wifiPasswordInput.value.trim();
-  if (!ssid) {
-    showFeedback('Velg eller skriv inn nettverksnavn (SSID)', false);
+el.btnConnect.addEventListener('click', async () => {
+  if (el.simMode.checked) {
+    simConnected = true;
+    setConnectedUI(true, 'Simulator (ESP32)');
+    applyConfigToForm({
+      wifi_ssid: 'Snippen-Demo',
+      snippen_api_base_url: 'https://vestreholmensameie.no/wp-json/snippen/v1',
+      lock_id: 'grendehuset-hoveddor',
+      locks: [{ name: 'Hoveddør', ble_mac: 'AA:BB:CC:DD:EE:FF', offline_key: '01****ef', key_slot: 1 }],
+    });
+    renderStatus({ version: '0.27.0', wifi_connected: true, ip: '192.168.1.42', lock_id: 'grendehuset-hoveddor', locks_count: 1 });
+    showFeedback('Koblet til ESP32 Simulator.', 'success');
     return;
   }
 
-  btnConnectWifi.disabled = true;
-  btnConnectWifi.textContent = 'Kobler til WiFi...';
+  if (!isWebBluetoothSupported()) {
+    showFeedback('Web Bluetooth støttes ikke i denne nettleseren.', 'error');
+    return;
+  }
+
   try {
-    const res = await client.testWifi(ssid, pwd);
-    if (res.status === 'ok' && res.connected) {
-      showFeedback(`Vellykket tilkoblet til ${ssid}! Tildelt IP: ${res.ip}`, true);
-      if (res.ip) {
-        showDashboardPrompt(res.ip);
-      }
-    } else {
-      showFeedback(`Kunne ikke koble til ${ssid}: ${res.message || 'Ukjent feil'}`, false);
-    }
+    const info = await bleClient.connect({ acceptAllDevices: el.acceptAll.checked });
+    setConnectedUI(true, info.deviceName);
+    const cfg = await bleClient.readConfig();
+    applyConfigToForm(cfg);
+    const st = await bleClient.sendCommand('GET_STATUS');
+    renderStatus(st);
+    showFeedback(`Tilkoblet ${info.deviceName}`, 'success');
   } catch (err) {
-    showFeedback(`Tilkoblingsfeil: ${err.message}`, false);
-  } finally {
-    btnConnectWifi.disabled = false;
-    btnConnectWifi.textContent = 'Lagre & Koble til';
+    showFeedback(`Tilkobling feilet: ${err.message}`, 'error');
   }
 });
 
-btnApplyExit.addEventListener('click', async () => {
-  try {
-    await client.applyAndExit();
-    showFeedback('Oppsett fullført! BLE er slått av og gatewayen er på nett.', true);
-  } catch (err) {
-    showFeedback(`Feil under avslutning: ${err.message}`, false);
+el.btnDisconnect.addEventListener('click', async () => {
+  if (simConnected) {
+    simConnected = false;
+    setConnectedUI(false);
+    return;
   }
+  await bleClient.disconnect();
+  setConnectedUI(false);
+});
+
+el.btnRefreshStatus.addEventListener('click', async () => {
+  if (simConnected) {
+    renderStatus({ version: '0.27.0', wifi_connected: true, ip: '192.168.1.42', lock_id: el.lockId.value, locks_count: currentLocks.length });
+    return;
+  }
+  try {
+    const st = await bleClient.sendCommand('GET_STATUS');
+    renderStatus(st);
+  } catch (err) {
+    showFeedback(`Feil ved henting av status: ${err.message}`, 'error');
+  }
+});
+
+el.btnFetchLogs.addEventListener('click', async () => {
+  el.logsOutput.style.display = 'block';
+  if (simConnected) {
+    el.logsOutput.textContent = '[sim] Boot OK\n[sim] WiFi connected\n[sim] Sync completed';
+    return;
+  }
+  try {
+    const res = await bleClient.sendCommand('GET_LOGS');
+    el.logsOutput.textContent = (res.lines || []).join('\n');
+  } catch (err) {
+    showFeedback(`Feil ved henting av logger: ${err.message}`, 'error');
+  }
+});
+
+el.btnScanWifi.addEventListener('click', async () => {
+  if (simConnected) {
+    el.wifiList.innerHTML = '<button class="btn btn-secondary" type="button">Snippen-Demo (-48 dBm)</button>';
+    return;
+  }
+  try {
+    const res = await bleClient.sendCommand('SCAN_WIFI');
+    el.wifiList.innerHTML = '';
+    (res.networks || []).forEach((net) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-secondary';
+      btn.style.marginBottom = '0.35rem';
+      btn.textContent = `${net.ssid} (${net.rssi} dBm)`;
+      btn.onclick = () => { el.wifiSsid.value = net.ssid; };
+      el.wifiList.appendChild(btn);
+    });
+  } catch (err) {
+    showFeedback(`WiFi-skann feilet: ${err.message}`, 'error');
+  }
+});
+
+el.btnConnectWifi.addEventListener('click', async () => {
+  const ssid = el.wifiSsid.value.trim();
+  const password = el.wifiPassword.value;
+  if (!ssid) {
+    showFeedback('Skriv inn SSID først.', 'error');
+    return;
+  }
+  if (simConnected) {
+    showFeedback(`Simulator: WiFi '${ssid}' lagret.`, 'success');
+    return;
+  }
+  try {
+    const res = await bleClient.sendCommand('TEST_WIFI', { ssid, password }, 20000);
+    if (res.connected) {
+      await bleClient.writeConfig({ wifi_ssid: ssid, wifi_password: password });
+      showFeedback(`WiFi tilkoblet (${res.ip}) og lagret!`, 'success');
+    } else {
+      showFeedback(`WiFi-test feilet: ${res.message || 'ukjent feil'}`, 'error');
+    }
+  } catch (err) {
+    showFeedback(`WiFi-oppsett feilet: ${err.message}`, 'error');
+  }
+});
+
+el.btnAddLock.addEventListener('click', () => {
+  const name = el.newLockName.value.trim() || 'Dør';
+  const mac = el.newLockMac.value.trim().toUpperCase();
+  const key = el.newLockKey.value.trim();
+  const slot = parseInt(el.newLockSlot.value || '1', 10);
+  if (!mac || key.length !== 32) {
+    showFeedback('Oppgi gyldig MAC-adresse og 32-tegns hex offline key.', 'error');
+    return;
+  }
+  currentLocks.push({ name, ble_mac: mac, offline_key: key, key_slot: slot });
+  el.newLockName.value = '';
+  el.newLockMac.value = '';
+  el.newLockKey.value = '';
+  renderLocks();
+});
+
+el.btnSaveDoorman.addEventListener('click', async () => {
+  const payload = {
+    snippen_api_base_url: el.apiBaseUrl.value.trim(),
+    snippen_api_token: el.apiToken.value.trim(),
+    lock_id: el.lockId.value.trim(),
+    locks: currentLocks,
+  };
+  if (simConnected) {
+    showFeedback('Simulator: Doorman-konfigurasjon lagret.', 'success');
+    return;
+  }
+  try {
+    await bleClient.writeConfig(payload);
+    showFeedback('Doorman-konfigurasjon lagret på ESP32!', 'success');
+  } catch (err) {
+    showFeedback(`Lagring feilet: ${err.message}`, 'error');
+  }
+});
+
+bleClient.addEventListener('log', (e) => {
+  el.logsOutput.style.display = 'block';
+  el.logsOutput.textContent += `\n${e.detail}`;
 });
