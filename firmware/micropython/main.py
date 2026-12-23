@@ -62,16 +62,18 @@ def _sleep_feeding_wdt(seconds: float, wdt: object | None, button: ButtonHandler
 
 
 def sync_ntp() -> bool:
-    """Synchronize ESP32 RTC via NTP."""
+    """Synchronize ESP32 RTC via NTP with fallback servers."""
     if ntptime is None:
         return False
-    try:
-        ntptime.settime()
-        print("[main] NTP time synchronized.")
-        return True
-    except Exception as exc:  # noqa: BLE001
-        print(f"[main] Warning: NTP sync failed: {exc}")
-        return False
+    for host in ("time.google.com", "time.cloudflare.com", "pool.ntp.org"):
+        try:
+            ntptime.host = host
+            ntptime.settime()
+            print(f"[main] NTP time synchronized ({host}).")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            print(f"[main] Warning: NTP sync via {host} failed: {exc}")
+    return False
 
 
 def run_ble_provisioning(cfg: dict, wdt: object | None = None) -> None:
