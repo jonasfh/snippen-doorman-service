@@ -221,3 +221,17 @@ def test_main_run_once_and_loop(mpy_env: MicroPythonEnvironment, tmp_path: Path)
     res = main.run_once({"wifi_ssid": "SnippenWiFi", "wifi_password": "pw"}, engine)
     assert res["ok"] is True
     assert res["status_pushed"] is True
+
+
+def test_main_boot_button_irq_wakes_sleep_loop(mpy_env: MicroPythonEnvironment) -> None:
+    import main
+    from button import ButtonHandler
+
+    main._boot_requested = False
+    btn = ButtonHandler(pin_id=0, debounce_ms=50, on_press=main._on_boot_press)
+    # Simulate hardware IRQ press (which calls _scheduled_irq_dispatch -> _on_boot_press)
+    btn._on_irq()
+    btn._scheduled_irq_dispatch()
+    assert main._boot_requested is True
+    assert main._sleep_feeding_wdt(10, None, btn) is True
+    assert main._boot_requested is False
