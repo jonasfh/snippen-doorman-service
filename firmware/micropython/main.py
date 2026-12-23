@@ -149,7 +149,9 @@ def main(max_iterations: int | None = None) -> None:
 
     store = FirmwareStore()
     api = SnippenApiClient(
-        base_url=cfg.get("snippen_api_base_url", "https://vestreholmensameie.no/wp-json/snippen/v1"),
+        base_url=cfg.get(
+            "snippen_api_base_url", "https://vestreholmensameie.no/wp-json/snippen/v1"
+        ),
         api_token=cfg.get("snippen_api_token", ""),
     )
     engine = SyncEngine(

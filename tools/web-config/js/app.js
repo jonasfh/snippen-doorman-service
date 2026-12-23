@@ -59,7 +59,16 @@ function renderLocks() {
   currentLocks.forEach((lk, idx) => {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:0.5rem;background:#f8fafc;border-radius:0.375rem;border:1px solid #e2e8f0;';
-    row.innerHTML = `<div><strong>${lk.name || 'Lås'}</strong><br><small>${lk.ble_mac} (slot ${lk.key_slot ?? 1})</small></div>`;
+    const infoDiv = document.createElement('div');
+    const titleStrong = document.createElement('strong');
+    titleStrong.textContent = lk.name || 'Lås';
+    const br = document.createElement('br');
+    const detailSmall = document.createElement('small');
+    detailSmall.textContent = `${lk.ble_mac} (slot ${lk.key_slot ?? 1})`;
+    infoDiv.appendChild(titleStrong);
+    infoDiv.appendChild(br);
+    infoDiv.appendChild(detailSmall);
+    row.appendChild(infoDiv);
     const delBtn = document.createElement('button');
     delBtn.className = 'btn btn-danger';
     delBtn.style.cssText = 'width:auto;padding:0.25rem 0.6rem;font-size:0.8rem;';
@@ -85,11 +94,22 @@ function applyConfigToForm(cfg) {
 }
 
 function renderStatus(st) {
-  el.liveStatusGrid.innerHTML = `
-    <div><strong>Firmware:</strong> ${st.version || 'ukjent'}</div>
-    <div><strong>WiFi:</strong> ${st.wifi_connected ? `Tilkoblet (${st.ip || ''})` : 'Ikke tilkoblet'}</div>
-    <div><strong>Lock ID:</strong> ${st.lock_id || '(ikke satt)'} | <strong>Låser:</strong> ${st.locks_count ?? currentLocks.length}</div>
-  `;
+  el.liveStatusGrid.innerHTML = '';
+
+  const rows = [
+    ['Firmware:', st.version || 'ukjent'],
+    ['WiFi:', st.wifi_connected ? `Tilkoblet (${st.ip || ''})` : 'Ikke tilkoblet'],
+    ['Lock ID:', `${st.lock_id || '(ikke satt)'} | Låser: ${st.locks_count ?? currentLocks.length}`],
+  ];
+
+  rows.forEach(([label, value]) => {
+    const line = document.createElement('div');
+    const strong = document.createElement('strong');
+    strong.textContent = label;
+    line.appendChild(strong);
+    line.appendChild(document.createTextNode(` ${value}`));
+    el.liveStatusGrid.appendChild(line);
+  });
 }
 
 el.btnConnect.addEventListener('click', async () => {

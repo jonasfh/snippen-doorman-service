@@ -55,7 +55,12 @@ class MockYaleClient:
         return ts
 
     def get_status(self) -> dict:
-        return {"address": self.address, "lock_status": "locked", "door_status": "closed", "battery": 95}
+        return {
+            "address": self.address,
+            "lock_status": "locked",
+            "door_status": "closed",
+            "battery": 95,
+        }
 
     def disconnect(self) -> None:
         self.disconnected = True
@@ -71,7 +76,12 @@ def test_snippen_api_client_endpoints(mpy_env: MicroPythonEnvironment) -> None:
     assert client.base_url == "https://example.com/wp-json/snippen/v1/door"
 
     mpy_env.mock_urequests.get_handler = lambda url, headers=None, **kw: MockResponse(
-        200, json_data={"bookings": [{"id": 10, "start_time": "2026-11-14T10:00:00Z", "end_time": "2026-11-14T12:00:00Z"}]}
+        200,
+        json_data={
+            "bookings": [
+                {"id": 10, "start_time": "2026-11-14T10:00:00Z", "end_time": "2026-11-14T12:00:00Z"}
+            ]
+        },
     )
     bookings = client.fetch_bookings(lock_id="hoveddor")
     assert bookings is not None
@@ -99,10 +109,17 @@ def test_sync_engine_jit_provision_expiry_and_cancellation(
     assert sync_engine.format_utc_iso(t_start) == "2026-11-14T10:00:00Z"
 
     locks_cfg = [
-        {"name": "Hoveddør", "ble_mac": "AA:BB:CC:DD:EE:01", "offline_key": "00" * 16, "key_slot": 1},
+        {
+            "name": "Hoveddør",
+            "ble_mac": "AA:BB:CC:DD:EE:01",
+            "offline_key": "00" * 16,
+            "key_slot": 1,
+        },
         {"name": "Bakdør", "ble_mac": "AA:BB:CC:DD:EE:02", "offline_key": "11" * 16, "key_slot": 1},
     ]
-    clients_by_mac = {c["ble_mac"]: MockYaleClient(c["ble_mac"], c["offline_key"]) for c in locks_cfg}
+    clients_by_mac = {
+        c["ble_mac"]: MockYaleClient(c["ble_mac"], c["offline_key"]) for c in locks_cfg
+    }
 
     st = store.FirmwareStore(str(tmp_path / "res.json"), str(tmp_path / "slots.json"))
     api = snippen_api.SnippenApiClient(base_url="https://example.com/wp-json/snippen/v1/door")
@@ -168,7 +185,14 @@ def test_main_run_once_and_loop(mpy_env: MicroPythonEnvironment, tmp_path: Path)
                 "wifi_ssid": "SnippenWiFi",
                 "wifi_password": "pw",
                 "lock_id": "door1",
-                "locks": [{"name": "Main", "ble_mac": "AA:BB:CC:DD:EE:01", "offline_key": "00" * 16, "key_slot": 1}],
+                "locks": [
+                    {
+                        "name": "Main",
+                        "ble_mac": "AA:BB:CC:DD:EE:01",
+                        "offline_key": "00" * 16,
+                        "key_slot": 1,
+                    }
+                ],
                 "ota_check_on_boot": False,
                 "sync_interval_sec": 0,
             }
@@ -183,7 +207,14 @@ def test_main_run_once_and_loop(mpy_env: MicroPythonEnvironment, tmp_path: Path)
     engine = sync_engine.SyncEngine(
         api_client=snippen_api.SnippenApiClient(),
         store=store.FirmwareStore(),
-        locks_config=[{"name": "Main", "ble_mac": "AA:BB:CC:DD:EE:01", "offline_key": "00" * 16, "key_slot": 1}],
+        locks_config=[
+            {
+                "name": "Main",
+                "ble_mac": "AA:BB:CC:DD:EE:01",
+                "offline_key": "00" * 16,
+                "key_slot": 1,
+            }
+        ],
         lock_client_factory=lambda m, k, s: mock_client,
         lock_id="door1",
     )
