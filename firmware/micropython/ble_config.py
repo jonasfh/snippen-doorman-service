@@ -33,6 +33,8 @@ try:
 except ImportError:
     logger_mod = None
 
+import sys
+
 from version import FIRMWARE_VERSION
 
 _IRQ_CENTRAL_CONNECT = 1
@@ -493,14 +495,31 @@ class BleProvisioner:
             self.server.timeout_sec = int(timeout_sec)
         if not self.server.start():
             return
+        ticks = 0
+        dots = 0
         try:
             while self.server.is_running and not self._done:
                 if self.wdt is not None and hasattr(self.wdt, "feed"):
                     self.wdt.feed()
                 self.server.poll()
+                ticks += 1
+                if ticks >= 50:
+                    ticks = 0
+                    try:
+                        sys.stdout.write(".")
+                        if hasattr(sys.stdout, "flush"):
+                            sys.stdout.flush()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                    dots += 1
+                    if dots >= 30:
+                        print()
+                        dots = 0
                 if hasattr(time, "sleep_ms"):
                     time.sleep_ms(100)
                 else:
                     time.sleep(0.1)
         finally:
+            if dots > 0:
+                print()
             self.server.stop()

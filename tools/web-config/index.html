@@ -97,6 +97,10 @@
         <label for="lock-id">Lock ID (WordPress dør-ID)</label>
         <input type="text" id="lock-id" placeholder="F.eks. grendehuset-hoveddor">
       </div>
+      <div class="form-group">
+        <label for="sync-interval-sec">Synk-intervall mot WordPress (sekunder)</label>
+        <input type="number" id="sync-interval-sec" value="300" min="10" max="86400">
+      </div>
 
       <div style="margin-top: 1rem; margin-bottom: 0.5rem; font-weight: 600;">Konfigurerte Yale-låser</div>
       <div id="locks-list" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem;"></div>
