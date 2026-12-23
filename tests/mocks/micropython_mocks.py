@@ -342,6 +342,10 @@ class MockBLE:
         self._gap_name = "MockBLE"
         self._connected_centrals: set[int] = set()
         self._notifications: list[tuple[int, int, bytes]] = []
+        self._central_conn_handle = 10
+        self._gattc_write_handler: Any = None
+        self._gattc_services: list[tuple[int, int, Any]] = []
+        self._gattc_chars: list[tuple[int, int, int, Any]] = []
 
     @classmethod
     def reset_instance(cls) -> None:
@@ -449,6 +453,41 @@ class MockBLE:
         self.gatts_write(value_handle, data)
         if self._irq_handler:
             self._irq_handler(3, (conn_handle, value_handle))
+
+    # Central (GATT client) methods for NimBLE
+    def gap_connect(self, addr_type: int, addr: bytes) -> None:
+        if self._irq_handler:
+            self._irq_handler(7, (self._central_conn_handle, addr_type, addr))
+
+    def gap_disconnect(self, conn_handle: int) -> None:
+        if self._irq_handler:
+            self._irq_handler(8, (conn_handle, 0, b"\x00" * 6))
+
+    def gattc_discover_services(self, conn_handle: int) -> None:
+        if self._irq_handler:
+            for start_h, end_h, uuid in self._gattc_services:
+                self._irq_handler(9, (conn_handle, start_h, end_h, uuid))
+            self._irq_handler(10, (conn_handle, 0))
+
+    def gattc_discover_characteristics(
+        self, conn_handle: int, start_handle: int, end_handle: int
+    ) -> None:
+        if self._irq_handler:
+            for def_h, val_h, props, uuid in self._gattc_chars:
+                self._irq_handler(11, (conn_handle, def_h, val_h, props, uuid))
+            self._irq_handler(12, (conn_handle, 0))
+
+    def gattc_write(
+        self, conn_handle: int, value_handle: int, data: bytes | bytearray, mode: int = 0
+    ) -> None:
+        if self._gattc_write_handler:
+            self._gattc_write_handler(conn_handle, value_handle, bytes(data), mode)
+        if self._irq_handler:
+            self._irq_handler(17, (conn_handle, value_handle, 0))
+
+    def simulate_gattc_notify(self, conn_handle: int, value_handle: int, data: bytes) -> None:
+        if self._irq_handler:
+            self._irq_handler(18, (conn_handle, value_handle, data))
 
 
 class MockResponse:
@@ -582,10 +621,11 @@ class MicroPythonEnvironment:
         urequests_mod.post = self.mock_urequests.post  # type: ignore[attr-defined]
         sys.modules["urequests"] = urequests_mod
 
-        # Provide uos, uhashlib, ubinascii
+        # Provide uos, uhashlib, ubinascii, cryptolib
         sys.modules["uos"] = os
         sys.modules["uhashlib"] = hashlib
         sys.modules["ubinascii"] = binascii
+        sys.modules["cryptolib"] = _build_mock_cryptolib()
 
     def uninstall(self) -> None:
         sys.modules.pop("machine", None)
@@ -597,7 +637,34 @@ class MicroPythonEnvironment:
         sys.modules.pop("uos", None)
         sys.modules.pop("uhashlib", None)
         sys.modules.pop("ubinascii", None)
+        sys.modules.pop("cryptolib", None)
         MockPin.reset_registry()
         MockUART.reset_registry()
         MockWLAN.reset_registry()
         MockBLE.reset_instance()
+
+
+def _build_mock_cryptolib() -> types.ModuleType:
+    """Build a mock MicroPython cryptolib module backed by cryptography AES."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    class MockAES:
+        def __init__(self, key: bytes, mode: int, iv: bytes | None = None) -> None:
+            if mode == 1:
+                cipher = Cipher(algorithms.AES(key), modes.ECB())
+            elif mode == 2:
+                cipher = Cipher(algorithms.AES(key), modes.CBC(iv or bytes(16)))
+            else:
+                raise ValueError(f"Unsupported AES mode: {mode}")
+            self._enc = cipher.encryptor()
+            self._dec = cipher.decryptor()
+
+        def encrypt(self, data: bytes) -> bytes:
+            return self._enc.update(bytes(data))
+
+        def decrypt(self, data: bytes) -> bytes:
+            return self._dec.update(bytes(data))
+
+    mod = types.ModuleType("cryptolib")
+    mod.aes = MockAES  # type: ignore[attr-defined]
+    return mod
