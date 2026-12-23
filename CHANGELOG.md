@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.0] - 2026-12-23
+
+### Added
+- MicroPython-grunnmur for ESP32-S3 (`firmware/micropython/`): `boot.py`, `config.py`, `wifi.py`, `ota.py`, `logger.py`, `mdns_resolve.py`, `button.py`, `version.py`, samt `scripts/deploy_firmware.py` og `./dev deploy|mpremote|esptool` (#104).
+- Lettvekts MicroPython Yale Doorman BLE Central-driver (`firmware/micropython/yale_ble.py`) med `ubluetooth` (NimBLE) og `cryptolib.aes` (AES-128-ECB handshake og AES-128-CBC sesjon), 2000-epoch-kompensasjon og ~5.1s auto-frakobling (#105).
+- Atomisk filbasert lagring på LittleFS og `SlotAllocator` (`firmware/micropython/store.py`) med `.tmp` + `os.rename()` (#106).
+- WordPress REST-klient (`snippen_api.py`), JIT-synkmotor (`sync_engine.py`) og hovedloop (`main.py`) med NTP-synk og 60s hardware watchdog (#107).
+- BLE GATT-provisjoneringsserver (`ble_config.py`) og oppdatert Web Bluetooth PWA (`tools/web-config/`) med støtte for Doorman-felter og simulator-modus (#108).
+- Host-side `pytest`-rammeverk med MicroPython-mocks (`tests/mocks/`) og kryssverifisering mot `pin.py`/`yalexs-ble` (#104, #105, #106, #107, #108).
+
 ## [0.26.0] - 2026-12-18
 
 ### Added
