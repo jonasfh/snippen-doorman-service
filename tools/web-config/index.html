@@ -17,7 +17,7 @@
         <img src="assets/icon.svg" alt="Doorman" class="brand-icon">
         <div>
           <h1>Snippen Doorman</h1>
-          <p>BLE WiFi-oppsett</p>
+          <p>BLE Konfigurator (ESP32 &amp; Gateway)</p>
         </div>
       </div>
       <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem;">
@@ -38,14 +38,25 @@
     <div class="card" id="connection-card">
       <div class="card-title">📡 Bluetooth Tilkobling</div>
       <p class="card-desc">
-        Trykk på den fysiske knappen på Raspberry Pi (eller start den på nytt) for å aktivere oppsettmodus i 10 minutter, og trykk koble til.
+        Trykk på BOOT-knappen på ESP32 (eller start den på nytt) for å aktivere oppsettmodus, og trykk koble til.
       </p>
       <div style="margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem;">
         <input type="checkbox" id="accept-all-devices" checked>
         <label for="accept-all-devices" style="cursor: pointer;">Vis alle Bluetooth-enheter (uten filter)</label>
       </div>
-      <button class="btn btn-primary" id="btn-connect">Koble til Doorman Gateway</button>
+      <button class="btn btn-primary" id="btn-connect">Koble til Doorman ESP32</button>
       <button class="btn btn-danger" id="btn-disconnect" style="display: none;">Koble fra</button>
+    </div>
+
+    <!-- Status Card -->
+    <div class="card" id="live-status-card" style="display: none;">
+      <div class="card-title">📊 Enhetsstatus &amp; Telemetri</div>
+      <div id="live-status-grid" style="font-size: 0.9rem; margin-bottom: 0.75rem;"></div>
+      <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <button class="btn btn-secondary" id="btn-refresh-status">Oppdater status</button>
+        <button class="btn btn-secondary" id="btn-fetch-logs">Hent logger</button>
+      </div>
+      <pre id="logs-output" style="margin-top: 0.75rem; max-height: 180px; overflow-y: auto; background: #0f172a; color: #e2e8f0; padding: 0.75rem; border-radius: 0.5rem; font-size: 0.78rem; display: none;"></pre>
     </div>
 
     <!-- WiFi Setup Card -->
@@ -65,30 +76,66 @@
 
       <div class="form-group">
         <label for="wifi-password">Passord / WPA-nøkkel</label>
-        <input type="password" id="wifi-password" placeholder="WiFi passord">
+        <input type="password" id="wifi-password" placeholder="La stå tom for å beholde eksisterende">
       </div>
 
-      <button class="btn btn-success" id="btn-connect-wifi">Lagre & Koble til</button>
+      <button class="btn btn-success" id="btn-connect-wifi">Test &amp; Lagre WiFi</button>
     </div>
 
-    <!-- Dashboard Link Card -->
+    <!-- Doorman & API Config Card -->
+    <div class="card" id="doorman-card" style="display: none;">
+      <div class="card-title">🔐 Doorman Låser &amp; Booking API</div>
+      <div class="form-group">
+        <label for="api-base-url">WordPress API Base URL</label>
+        <input type="url" id="api-base-url" placeholder="https://vestreholmensameie.no/wp-json/snippen/v1">
+      </div>
+      <div class="form-group">
+        <label for="api-token">API Token (Bearer)</label>
+        <input type="password" id="api-token" placeholder="La stå tom for å beholde eksisterende">
+      </div>
+      <div class="form-group">
+        <label for="lock-id">Lock ID (WordPress dør-ID)</label>
+        <input type="text" id="lock-id" placeholder="F.eks. grendehuset-hoveddor">
+      </div>
+
+      <div style="margin-top: 1rem; margin-bottom: 0.5rem; font-weight: 600;">Konfigurerte Yale-låser</div>
+      <div id="locks-list" style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem;"></div>
+
+      <div style="border: 1px dashed #cbd5e1; padding: 0.75rem; border-radius: 0.5rem; margin-bottom: 1rem;">
+        <div class="form-group">
+          <label for="new-lock-name">Låsnavn</label>
+          <input type="text" id="new-lock-name" placeholder="F.eks. Hoveddør">
+        </div>
+        <div class="form-group">
+          <label for="new-lock-mac">BLE MAC-adresse</label>
+          <input type="text" id="new-lock-mac" placeholder="AA:BB:CC:DD:EE:FF">
+        </div>
+        <div class="form-group">
+          <label for="new-lock-key">Offline Key (32 hex-tegn)</label>
+          <input type="text" id="new-lock-key" placeholder="0123456789abcdef0123456789abcdef">
+        </div>
+        <div class="form-group">
+          <label for="new-lock-slot">Key Slot</label>
+          <input type="number" id="new-lock-slot" value="1" min="0" max="255">
+        </div>
+        <button class="btn btn-secondary" id="btn-add-lock" type="button">+ Legg til lås</button>
+      </div>
+
+      <button class="btn btn-primary" id="btn-save-doorman">Lagre Doorman-konfigurasjon</button>
+    </div>
+
+    <!-- Dashboard Link Card (Pi legacy fallback) -->
     <div class="card" id="dashboard-card" style="display: none; border-color: var(--success);">
       <div class="card-title">🎉 Gateway Tilkoblet!</div>
       <p class="card-desc">
-        Gatewayen er nå tilkoblet det lokale nettverket. Du kan nå åpne det fullverdige kontrollpanelet for å konfigurere dørlåser, nøkler og Booking API:
+        Enheten er nå tilkoblet det lokale nettverket.
       </p>
       <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-        <a class="btn btn-primary" id="dashboard-link" target="_blank" href="#">Åpne Dashboard</a>
-        <button class="btn btn-secondary" id="btn-apply-exit">Avslutt BLE Oppsett</button>
+        <a href="#" id="btn-open-dashboard" class="btn btn-primary" target="_blank" rel="noopener">Åpne Web Dashboard</a>
       </div>
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=2"></script>
-  <script>
-    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
-  </script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

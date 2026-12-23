@@ -38,13 +38,38 @@ def test_manifest_json_validity() -> None:
 
 
 def test_ble_uuid_contract() -> None:
-    """Verify JS UUIDs in ble.js match Python BLE peripheral constants."""
+    """Verify JS UUIDs in ble.js match Python BLE peripheral and MicroPython firmware constants."""
     base_dir = Path(__file__).resolve().parent.parent / "tools" / "web-config"
     ble_js = (base_dir / "js" / "ble.js").read_text(encoding="utf-8")
     assert SERVICE_UUID in ble_js
     assert CHAR_CONFIG_UUID in ble_js
     assert CHAR_STATUS_UUID in ble_js
     assert CHAR_COMMAND_UUID in ble_js
+
+    fw_ble = (
+        Path(__file__).resolve().parent.parent / "firmware" / "micropython" / "ble_config.py"
+    ).read_text(encoding="utf-8")
+    assert SERVICE_UUID in fw_ble
+    assert CHAR_CONFIG_UUID in fw_ble
+    assert CHAR_STATUS_UUID in fw_ble
+    assert CHAR_COMMAND_UUID in fw_ble
+    assert "6e400005-b5a3-f393-e0a9-e50e24dcca9e" in ble_js
+    assert "6e400005-b5a3-f393-e0a9-e50e24dcca9e" in fw_ble
+
+
+def test_doorman_esp32_pwa_commands_and_fields_contract() -> None:
+    """Verify app.js uses the exact command names and Doorman fields handled by ble_config.py."""
+    root = Path(__file__).resolve().parent.parent
+    app_js = (root / "tools" / "web-config" / "js" / "app.js").read_text(encoding="utf-8")
+    fw_ble = (root / "firmware" / "micropython" / "ble_config.py").read_text(encoding="utf-8")
+
+    for cmd in ("SCAN_WIFI", "TEST_WIFI", "GET_STATUS", "GET_LOGS"):
+        assert cmd in app_js
+        assert cmd in fw_ble
+
+    for field in ("lock_id", "locks", "ble_mac", "offline_key", "key_slot"):
+        assert field in app_js
+        assert field in fw_ble
 
 
 def test_server_serves_web_config_assets(tmp_path: Path) -> None:
