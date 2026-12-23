@@ -58,12 +58,13 @@ function renderLocks() {
   el.locksList.innerHTML = '';
   currentLocks.forEach((lk, idx) => {
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:0.5rem;background:#f8fafc;border-radius:0.375rem;border:1px solid #e2e8f0;';
+    row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:0.65rem 0.75rem;background:var(--input-bg);color:var(--text);border-radius:8px;border:1px solid var(--card-border);';
     const infoDiv = document.createElement('div');
     const titleStrong = document.createElement('strong');
     titleStrong.textContent = lk.name || 'Lås';
     const br = document.createElement('br');
     const detailSmall = document.createElement('small');
+    detailSmall.style.color = 'var(--text-muted)';
     detailSmall.textContent = `${lk.ble_mac} (slot ${lk.key_slot ?? 1})`;
     infoDiv.appendChild(titleStrong);
     infoDiv.appendChild(br);
@@ -274,11 +275,17 @@ el.btnSaveDoorman.addEventListener('click', async () => {
     showFeedback('Simulator: Doorman-konfigurasjon lagret.', 'success');
     return;
   }
+  el.btnSaveDoorman.disabled = true;
+  el.btnSaveDoorman.textContent = 'Lagrer...';
+  showFeedback('Lagrer Doorman-konfigurasjon på ESP32...', 'info');
   try {
     await bleClient.writeConfig(payload);
     showFeedback('Doorman-konfigurasjon lagret på ESP32!', 'success');
   } catch (err) {
     showFeedback(`Lagring feilet: ${err.message}`, 'error');
+  } finally {
+    el.btnSaveDoorman.disabled = false;
+    el.btnSaveDoorman.textContent = 'Lagre Doorman-konfigurasjon';
   }
 });
 
