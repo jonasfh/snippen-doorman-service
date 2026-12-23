@@ -38,6 +38,14 @@ from sync_engine import SyncEngine
 from version import FIRMWARE_VERSION
 from yale_ble import YaleBLEClient
 
+_boot_requested = False
+
+
+def _on_boot_press() -> None:
+    """Handle BOOT button hardware IRQ press."""
+    global _boot_requested
+    _boot_requested = True
+
 
 def _feed_wdt(wdt: object | None) -> None:
     if wdt is not None and hasattr(wdt, "feed"):
@@ -64,17 +72,24 @@ def _emit_heartbeat_dot(counter: int) -> int:
 
 def _sleep_feeding_wdt(seconds: float, wdt: object | None, button: ButtonHandler | None) -> bool:
     """Sleep in 200ms slices, feeding WDT and polling BOOT button. Returns True if button pressed."""
+    global _boot_requested
     remaining_ms = int(seconds * 1000)
     elapsed_ms = 0
     dots = 0
     while remaining_ms > 0:
+        if _boot_requested or (button is not None and button.poll() == "press"):
+            _boot_requested = False
+            if dots > 0:
+                print()
+            return True
         chunk = min(remaining_ms, 200)
         if hasattr(time, "sleep_ms"):
             time.sleep_ms(chunk)
         else:
             time.sleep(chunk / 1000.0)
         _feed_wdt(wdt)
-        if button is not None and button.poll() == "press":
+        if _boot_requested or (button is not None and button.poll() == "press"):
+            _boot_requested = False
             if dots > 0:
                 print()
             return True
@@ -148,6 +163,7 @@ def main(max_iterations: int | None = None) -> None:
     button = ButtonHandler(
         pin_id=cfg.get("pin_boot_button", 0),
         debounce_ms=cfg.get("button_debounce_ms", 50),
+        on_press=_on_boot_press,
     )
 
     if not cfg.get("wifi_ssid") or not cfg.get("locks"):

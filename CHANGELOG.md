@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Oppdatert `.agents/common-agent-instructions`-submodulen til `9c5495a` (`jonasfh/common-agent-instructions#10`).
 
+## [0.27.3] - 2026-12-23
+
+### Fixed
+- Fikset at `ButtonHandler`-interrupt i `firmware/micropython/main.py` kunne sluke korte trykk på `BOOT`-knappen før `poll()` rakk å lese dem (`on_press=_on_boot_press`).
+
 ## [0.27.2] - 2026-12-23
 
 ### Fixed
