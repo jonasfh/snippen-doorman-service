@@ -459,9 +459,7 @@ class BleProvisioner:
             ssid = payload.get("ssid", "")
             pwd = payload.get("password", "")
             res = (
-                wifi_mod.test_connection(ssid, pwd)
-                if wifi_mod is not None
-                else {"status": "error"}
+                wifi_mod.test_connection(ssid, pwd) if wifi_mod is not None else {"status": "error"}
             )
             res["cmd"] = "TEST_WIFI"
             return res
