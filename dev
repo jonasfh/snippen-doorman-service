@@ -14,6 +14,35 @@ run_interactive() {
   docker compose -f "$COMPOSE_TOOLS" run --rm --no-deps doorman-tools "$@"
 }
 
+run_usb_tool() {
+  if command -v podman >/dev/null 2>&1; then
+    local image="snippen-testing-doorman-tools:latest"
+    if ! podman image exists "$image" >/dev/null 2>&1; then
+      docker compose -f "$COMPOSE_TOOLS" build doorman-tools
+    fi
+    local tty_flags=(-i)
+    if [ -t 0 ] && [ -t 1 ]; then
+      tty_flags=(-it)
+    fi
+    local dev_flags=()
+    local dev_path
+    for dev_path in /dev/ttyACM* /dev/ttyUSB*; do
+      if [ -e "$dev_path" ]; then
+        dev_flags+=(--device="$dev_path")
+      fi
+    done
+    podman run --rm "${tty_flags[@]}" \
+      --userns=keep-id \
+      --group-add=keep-groups \
+      "${dev_flags[@]}" \
+      -v "$SCRIPT_DIR:/workspaces/snippen-doorman-service" \
+      -w /workspaces/snippen-doorman-service \
+      "$image" "$@"
+  else
+    run_tool "$@"
+  fi
+}
+
 exec_container() {
   local flags=()
   if [ ! -t 0 ] || [ ! -t 1 ]; then
@@ -34,6 +63,9 @@ Tooling (runs in ephemeral doorman-tools container with bluez/adb/USB):
   test               Run pytest
   lint               Run ruff check
   lint:fix           Run ruff check --fix && ruff format
+  deploy [args...]   Run scripts/deploy_firmware.py against USB ESP32
+  mpremote [args...] Run mpremote against USB ESP32
+  esptool [args...]  Run esptool against USB ESP32
   pytest [args...]   Run pytest with custom args
   ruff [args...]     Run ruff with custom args
   shell              Open interactive bash shell in doorman-tools
@@ -48,7 +80,10 @@ shift || true
 case "$cmd" in
   test)           run_tool pytest "$@" ;;
   lint)           run_tool ruff check . "$@" ;;
-  lint:fix)       run_tool bash -lc "ruff check --fix . && ruff format ." ;;
+  lint:fix)       run_tool bash -c "ruff check --fix . && ruff format ." ;;
+  deploy)         run_usb_tool python scripts/deploy_firmware.py "$@" ;;
+  mpremote)       run_usb_tool python -m mpremote "$@" ;;
+  esptool)        run_usb_tool python -m esptool "$@" ;;
   pytest)         run_tool pytest "$@" ;;
   ruff)           run_tool ruff "$@" ;;
   shell)          run_interactive bash ;;
