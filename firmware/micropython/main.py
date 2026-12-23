@@ -1,5 +1,7 @@
 """Main entry point and service loop for Snippen Doorman ESP32 (Issue #107)."""
 
+import sys
+
 try:
     import gc
 except ImportError:
@@ -45,9 +47,26 @@ def _feed_wdt(wdt: object | None) -> None:
             pass
 
 
+def _emit_heartbeat_dot(counter: int) -> int:
+    """Print a compact heartbeat dot every ~5s for serial monitor visibility."""
+    try:
+        sys.stdout.write(".")
+        if hasattr(sys.stdout, "flush"):
+            sys.stdout.flush()
+    except Exception:  # noqa: BLE001, S110
+        pass
+    counter += 1
+    if counter >= 30:
+        print()
+        return 0
+    return counter
+
+
 def _sleep_feeding_wdt(seconds: float, wdt: object | None, button: ButtonHandler | None) -> bool:
     """Sleep in 200ms slices, feeding WDT and polling BOOT button. Returns True if button pressed."""
     remaining_ms = int(seconds * 1000)
+    elapsed_ms = 0
+    dots = 0
     while remaining_ms > 0:
         chunk = min(remaining_ms, 200)
         if hasattr(time, "sleep_ms"):
@@ -56,8 +75,16 @@ def _sleep_feeding_wdt(seconds: float, wdt: object | None, button: ButtonHandler
             time.sleep(chunk / 1000.0)
         _feed_wdt(wdt)
         if button is not None and button.poll() == "press":
+            if dots > 0:
+                print()
             return True
         remaining_ms -= chunk
+        elapsed_ms += chunk
+        if elapsed_ms >= 5000:
+            elapsed_ms = 0
+            dots = _emit_heartbeat_dot(dots)
+    if dots > 0:
+        print()
     return False
 
 
@@ -177,10 +204,35 @@ def main(max_iterations: int | None = None) -> None:
             if res.get("ok")
             else cfg.get("offline_retry_interval_sec", 15)
         )
+        if res.get("ok"):
+            print(
+                f"[main] Sync OK (fetched={res.get('fetched', 0)}, "
+                f"prov={res.get('provisioned', 0)}, deprov={res.get('deprovisioned', 0)}) "
+                f"| next in {interval}s"
+            )
+        else:
+            print(f"[main] Sync incomplete ({res.get('reason', 'error')}) | retry in {interval}s")
         if _sleep_feeding_wdt(interval, wdt, button):
             print("[main] BOOT button pressed; entering BLE provisioning mode...")
             run_ble_provisioning(cfg, wdt=wdt)
             cfg = config.load_config()
+            api = SnippenApiClient(
+                base_url=cfg.get(
+                    "snippen_api_base_url", "https://vestreholmensameie.no/wp-json/snippen/v1"
+                ),
+                api_token=cfg.get("snippen_api_token", ""),
+            )
+            engine = SyncEngine(
+                api_client=api,
+                store=store,
+                locks_config=cfg.get("locks", []),
+                lock_client_factory=lambda mac, key, slot: YaleBLEClient(
+                    address=mac, offline_key=key, key_slot=slot, wdt=wdt
+                ),
+                lock_id=cfg.get("lock_id", ""),
+                lead_time_min=cfg.get("provision_lead_time_min", 60),
+                rtc_sync_interval_sec=cfg.get("rtc_sync_interval_sec", 86400),
+            )
 
 
 if __name__ == "__main__":

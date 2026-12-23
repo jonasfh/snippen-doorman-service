@@ -25,6 +25,7 @@ const el = {
   apiBaseUrl: document.getElementById('api-base-url'),
   apiToken: document.getElementById('api-token'),
   lockId: document.getElementById('lock-id'),
+  syncIntervalSec: document.getElementById('sync-interval-sec'),
   locksList: document.getElementById('locks-list'),
   newLockName: document.getElementById('new-lock-name'),
   newLockMac: document.getElementById('new-lock-mac'),
@@ -88,6 +89,7 @@ function applyConfigToForm(cfg) {
   if (cfg.wifi_ssid !== undefined) el.wifiSsid.value = cfg.wifi_ssid;
   if (cfg.snippen_api_base_url !== undefined) el.apiBaseUrl.value = cfg.snippen_api_base_url;
   if (cfg.lock_id !== undefined) el.lockId.value = cfg.lock_id;
+  if (cfg.sync_interval_sec !== undefined) el.syncIntervalSec.value = cfg.sync_interval_sec;
   if (Array.isArray(cfg.locks)) {
     currentLocks = cfg.locks;
     renderLocks();
@@ -269,6 +271,7 @@ el.btnSaveDoorman.addEventListener('click', async () => {
     snippen_api_base_url: el.apiBaseUrl.value.trim(),
     snippen_api_token: el.apiToken.value.trim(),
     lock_id: el.lockId.value.trim(),
+    sync_interval_sec: Math.max(10, parseInt(el.syncIntervalSec.value || '300', 10)),
     locks: currentLocks,
   };
   if (simConnected) {
