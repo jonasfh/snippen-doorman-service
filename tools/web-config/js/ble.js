@@ -65,7 +65,7 @@ export class SnippenBLEClient extends EventTarget {
     const reqOptions = options.acceptAllDevices
       ? { acceptAllDevices: true, optionalServices: [SERVICE_UUID] }
       : {
-          filters: [{ namePrefix: DEVICE_NAME_PREFIX }],
+          filters: [{ namePrefix: DEVICE_NAME_PREFIX }, { services: [SERVICE_UUID] }],
           optionalServices: [SERVICE_UUID],
         };
 
