@@ -712,7 +712,9 @@ class YaleBLEClient:
             cmd = self._session.build_command(CMD_GETSTATUS, bytes([subtype]))
             return self._exec_session_cmd(
                 cmd,
-                matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_GETSTATUS and d[4] == subtype,
+                matcher=lambda d: (
+                    d[0] in (0xAA, 0xBB) and d[1] == CMD_GETSTATUS and d[4] == subtype
+                ),
             )
 
         lock_resp = _poll_status(STATUS_LOCK_ONLY)
@@ -739,7 +741,9 @@ class YaleBLEClient:
         assert self._session is not None
         ts = unix_time(timestamp)
         cmd = build_set_rtc_command(self._session, ts)
-        resp = self._exec_session_cmd(cmd, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_SET_RTC)
+        resp = self._exec_session_cmd(
+            cmd, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_SET_RTC
+        )
         if resp[15] != 0:
             raise YaleBLEError(f"CMD_SET_RTC rejected: 0x{resp[15]:02x}", code=resp[15])
         return ts
