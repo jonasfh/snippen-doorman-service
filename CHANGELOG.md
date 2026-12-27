@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.7] - 2026-12-27
+
+### Fixed
+- Inkludert `provisioned_on_locks` i `POST /door/status` fra `firmware/micropython/sync_engine.py` slik at aktive koder og slot-allokeringer vises i WordPress (#120).
+- Oppdatert `SyncEngine` til å polle låser daglig (`86400s`), men prøve på nytt maks hvert `60s` dersom en lås ennå ikke har fått gyldig status/RTC-synk (#120).
+- Lagt til `is_down()`-sjekk etter debounce i `ButtonHandler._scheduled_irq_dispatch()` i `firmware/micropython/button.py` for å filtrere bort støy på GPIO 0 (#120).
+
 ## [0.27.6] - 2026-12-27
 
 ### Added

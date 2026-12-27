@@ -228,8 +228,17 @@ def test_main_boot_button_irq_wakes_sleep_loop(mpy_env: MicroPythonEnvironment) 
     from button import ButtonHandler
 
     main._boot_requested = False
-    btn = ButtonHandler(pin_id=0, debounce_ms=50, on_press=main._on_boot_press)
-    # Simulate hardware IRQ press (which calls _scheduled_irq_dispatch -> _on_boot_press)
+    btn = ButtonHandler(pin_id=0, debounce_ms=1, on_press=main._on_boot_press)
+
+    # Noise spike (pin stays high / released) must be ignored
+    btn.pin.value(1)
+    btn._on_irq()
+    btn._scheduled_irq_dispatch()
+    assert main._boot_requested is False
+
+    # Real press (pin held low) triggers callback and wakes sleep loop
+    btn.pin.value(0)
+    btn._last_irq_ms = 0
     btn._on_irq()
     btn._scheduled_irq_dispatch()
     assert main._boot_requested is True
@@ -312,3 +321,84 @@ def test_status_payload_includes_service_identity_and_generated_at(
     assert body["service_id"] == "doorman-489d31d5ba94"
     assert body["service"]["version"] == "0.27.5"
     assert body["generated_at"] == "2026-12-27T16:00:00Z"
+
+
+def test_provisioned_on_locks_and_daily_retry_on_failure(
+    mpy_env: MicroPythonEnvironment, tmp_path: Path
+) -> None:
+    import snippen_api
+    import store
+    import sync_engine
+
+    t_start = sync_engine.parse_utc_iso("2026-12-27T16:30:00Z")
+    t_end = sync_engine.parse_utc_iso("2026-12-27T18:00:00Z")
+    assert t_start is not None and t_end is not None
+
+    mpy_env.mock_urequests.get_handler = lambda url, headers=None, **kw: MockResponse(
+        200,
+        json_data={
+            "bookings": [
+                {
+                    "id": "74",
+                    "start_time": "2026-12-27T16:30:00Z",
+                    "end_time": "2026-12-27T18:00:00Z",
+                    "door_code": "347387",
+                }
+            ]
+        },
+    )
+
+    fail_first = {"should_fail": True}
+
+    class FlakyClient(MockYaleClient):
+        def get_status(self) -> dict:
+            if fail_first["should_fail"]:
+                raise RuntimeError("BLE timeout")
+            return super().get_status()
+
+    client = FlakyClient("98:1B:B5:0B:BB:35", "00" * 16, 4)
+    engine = sync_engine.SyncEngine(
+        api_client=snippen_api.SnippenApiClient(),
+        store=store.FirmwareStore(str(tmp_path / "r.json"), str(tmp_path / "s.json")),
+        locks_config=[
+            {
+                "name": "Festsalen",
+                "ble_mac": "98:1B:B5:0B:BB:35",
+                "offline_key": "00" * 16,
+                "key_slot": 4,
+            }
+        ],
+        lock_client_factory=lambda m, k, s: client,
+        lock_id="1",
+        lead_time_min=60,
+        rtc_sync_interval_sec=86400,
+    )
+
+    # Cycle 1: get_status fails -> error recorded, provisioned_on_locks populated
+    res1 = engine.sync_once(now_unix=t_start - 1800)
+    assert res1["ok"] is True
+    assert res1["rtc_synced"] is False
+    post1 = [r for r in mpy_env.mock_urequests.requests_log if r["method"] == "POST"][-1]
+    body1 = post1["json"] if post1["json"] is not None else json.loads(post1["data"])
+    assert len(body1["provisioned_on_locks"]) == 1
+    assert body1["provisioned_on_locks"][0]["booking_id"] == "74"
+    assert body1["provisioned_on_locks"][0]["pin"] == "347387"
+    assert 3 <= body1["provisioned_on_locks"][0]["slot"] <= 9
+    assert "error" in body1["locks"][0]
+
+    # Cycle 2 (30s later): retry cooldown (<60s) prevents immediate BLE poll
+    res2 = engine.sync_once(now_unix=t_start - 1770)
+    assert res2["rtc_synced"] is False
+
+    # Cycle 3 (65s later): lock recovers -> status updated, then daily cooldown applies
+    fail_first["should_fail"] = False
+    res3 = engine.sync_once(now_unix=t_start - 1735)
+    assert res3["rtc_synced"] is True
+    post3 = [r for r in mpy_env.mock_urequests.requests_log if r["method"] == "POST"][-1]
+    body3 = post3["json"] if post3["json"] is not None else json.loads(post3["data"])
+    assert body3["locks"][0]["lock_status"] == "locked"
+    assert body3["locks"][0]["battery"] == 95
+
+    # Cycle 4 (120s later): already synced today -> no BLE poll
+    res4 = engine.sync_once(now_unix=t_start - 1615)
+    assert res4["rtc_synced"] is False
