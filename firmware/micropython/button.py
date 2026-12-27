@@ -94,10 +94,17 @@ class ButtonHandler:
                     pass
 
     def _scheduled_irq_dispatch(self, _arg: int = 0) -> None:
-        """Dispatch button callbacks scheduled by hardware interrupt (Issue #117)."""
+        """Dispatch button callbacks scheduled by hardware interrupt (Issue #117, #120)."""
         if self._irq_triggered:
             self._irq_triggered = False
-            self._is_pressed = self.is_down()
+            if self.debounce_ms > 0:
+                if hasattr(time, "sleep_ms"):
+                    time.sleep_ms(self.debounce_ms)
+                else:
+                    time.sleep(self.debounce_ms / 1000.0)
+            if not self.is_down():
+                return
+            self._is_pressed = True
             self._trigger_callbacks()
 
     def _trigger_callbacks(self) -> None:

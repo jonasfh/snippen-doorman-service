@@ -118,6 +118,9 @@ class SyncEngine:
             "version": FIRMWARE_VERSION,
         }
         self._last_rtc_sync_ts = 0
+        self._last_lock_sync_ts: dict[str, int] = {}
+        self._last_lock_attempt_ts: dict[str, int] = {}
+        self._lock_telemetry_by_mac: dict[str, dict] = {}
         self.last_lock_telemetry: list[dict] = []
 
     def _get_clients(self) -> list[tuple[dict, object]]:
@@ -266,11 +269,15 @@ class SyncEngine:
                     rec["status"] = "cancelled"
                     self.store.upsert_reservation(rec)
 
-            # Daily RTC heartbeat & battery telemetry
-            if clients and (now - self._last_rtc_sync_ts) >= self.rtc_sync_interval_sec:
-                telemetry = []
-                for lock_cfg, client in clients:
-                    mac = lock_cfg["ble_mac"].upper()
+            # Daily RTC heartbeat & battery telemetry (with 60s retry only if a lock lacks valid status)
+            for lock_cfg, client in clients:
+                mac = lock_cfg["ble_mac"].upper()
+                last_ok = self._last_lock_sync_ts.get(mac)
+                last_try = self._last_lock_attempt_ts.get(mac, 0)
+                needs_daily = last_ok is None or (now - last_ok) >= self.rtc_sync_interval_sec
+                retry_due = last_ok is not None or (now - last_try) >= 60
+                if needs_daily and retry_due:
+                    self._last_lock_attempt_ts[mac] = now
                     entry = {
                         "name": lock_cfg.get("name", mac),
                         "address": mac,
@@ -284,29 +291,59 @@ class SyncEngine:
                         entry["door_status"] = st.get("door_status", "unknown")
                         entry["battery"] = st.get("battery")
                         entry["voltage"] = st.get("voltage")
+                        self._lock_telemetry_by_mac[mac] = entry
+                        self._last_lock_sync_ts[mac] = now
+                        self._last_rtc_sync_ts = now
+                        result["rtc_synced"] = True
                     except Exception as exc:  # noqa: BLE001
-                        entry["error"] = str(exc)
-                    telemetry.append(entry)
-                self.last_lock_telemetry = telemetry
-                self._last_rtc_sync_ts = now
-                result["rtc_synced"] = True
+                        if mac not in self._lock_telemetry_by_mac:
+                            entry["error"] = str(exc)
+                            self._lock_telemetry_by_mac[mac] = entry
+                        else:
+                            print(f"[sync] Telemetry poll failed for {mac}: {exc}")
+
+            self.last_lock_telemetry = [
+                self._lock_telemetry_by_mac[lock_cfg["ble_mac"].upper()]
+                for lock_cfg, _ in clients
+                if lock_cfg["ble_mac"].upper() in self._lock_telemetry_by_mac
+            ]
 
             # Push status snapshot to WordPress
             reservations_payload = []
+            provisioned_on_locks = []
             for rec in self.store.list_reservations():
+                b_id = rec["booking_id"]
+                v_from = format_utc_iso(rec["valid_from_ts"]) if rec.get("valid_from_ts") else None
+                v_to = format_utc_iso(rec["valid_to_ts"]) if rec.get("valid_to_ts") else None
                 reservations_payload.append(
                     {
-                        "booking_id": rec["booking_id"],
+                        "booking_id": b_id,
                         "pin": rec.get("pin"),
                         "status": rec.get("status"),
-                        "valid_from": format_utc_iso(rec["valid_from_ts"])
-                        if rec.get("valid_from_ts")
-                        else None,
-                        "valid_to": format_utc_iso(rec["valid_to_ts"])
-                        if rec.get("valid_to_ts")
-                        else None,
+                        "valid_from": v_from,
+                        "valid_to": v_to,
                     }
                 )
+                if rec.get("status") == "provisioned":
+                    for lock_cfg in self.locks_config:
+                        mac = lock_cfg.get("ble_mac", "").upper()
+                        slot = self.store.get_slot_for_booking(mac, b_id)
+                        if slot is None:
+                            continue
+                        provisioned_on_locks.append(
+                            {
+                                "booking_id": b_id,
+                                "lock_id": self.lock_id or "1",
+                                "lock_name": lock_cfg.get("name", mac),
+                                "lock_address": mac,
+                                "slot": slot,
+                                "pin": rec.get("pin"),
+                                "valid_from": v_from,
+                                "valid_to": v_to,
+                                "status": "provisioned",
+                                "modified_at": format_utc_iso(rec.get("modified_at") or now),
+                            }
+                        )
 
             iso_now = format_utc_iso(now)
             status_payload = {
@@ -317,6 +354,7 @@ class SyncEngine:
                 "timestamp": iso_now,
                 "locks": self.last_lock_telemetry,
                 "reservations_in_db": reservations_payload,
+                "provisioned_on_locks": provisioned_on_locks,
             }
             result["status_pushed"] = self.api.push_door_status(status_payload)
             self.store.cleanup_expired(now_unix=now)
