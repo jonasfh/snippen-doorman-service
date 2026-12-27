@@ -81,6 +81,7 @@ _IRQ_GATTC_READ_RESULT = 15
 _IRQ_GATTC_READ_DONE = 16
 _IRQ_GATTC_WRITE_DONE = 17
 _IRQ_GATTC_NOTIFY = 18
+_IRQ_GATTC_INDICATE = 19
 
 LOCK_STATUS_MAP = {
     0x00: "unknown",
@@ -503,7 +504,7 @@ class YaleBLEClient:
             self._chars_done = True
         elif event == _IRQ_GATTC_WRITE_DONE:
             self._write_done = True
-        elif event == _IRQ_GATTC_NOTIFY:
+        elif event in (_IRQ_GATTC_NOTIFY, _IRQ_GATTC_INDICATE):
             conn_handle, value_handle, notify_data = data
             if conn_handle == self._conn_handle:
                 self._notify_queue.append((value_handle, bytes(notify_data)))
@@ -583,7 +584,7 @@ class YaleBLEClient:
             return
         cccd_handle = self._handles[char_name] + 1
         self._write_done = False
-        self._ble.gattc_write(self._conn_handle, cccd_handle, b"\x01\x00", 1)
+        self._ble.gattc_write(self._conn_handle, cccd_handle, b"\x03\x00", 1)
         deadline = _ticks_ms() + 2000
         while not self._write_done and _ticks_diff(deadline, _ticks_ms()) > 0:
             _sleep_ms(10)
@@ -711,7 +712,7 @@ class YaleBLEClient:
             cmd = self._session.build_command(CMD_GETSTATUS, bytes([subtype]))
             return self._exec_session_cmd(
                 cmd,
-                matcher=lambda d: d[0] == 0xBB and d[1] == CMD_GETSTATUS and d[4] == subtype,
+                matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_GETSTATUS and d[4] == subtype,
             )
 
         lock_resp = _poll_status(STATUS_LOCK_ONLY)
@@ -738,7 +739,7 @@ class YaleBLEClient:
         assert self._session is not None
         ts = unix_time(timestamp)
         cmd = build_set_rtc_command(self._session, ts)
-        resp = self._exec_session_cmd(cmd, matcher=lambda d: d[0] == 0xBB and d[1] == CMD_SET_RTC)
+        resp = self._exec_session_cmd(cmd, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_SET_RTC)
         if resp[15] != 0:
             raise YaleBLEError(f"CMD_SET_RTC rejected: 0x{resp[15]:02x}", code=resp[15])
         return ts
@@ -750,7 +751,7 @@ class YaleBLEClient:
         cmd = self._session.build_command(CMD_LOCK, b"\x00")
         resp = self._exec_session_cmd(
             cmd,
-            matcher=lambda d: d[0] == 0xBB and d[1] == CMD_LOCK,
+            matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_LOCK,
             timeout_ms=12000,
         )
         if resp[15] != 0:
@@ -764,7 +765,7 @@ class YaleBLEClient:
         cmd = self._session.build_command(CMD_UNLOCK, b"\x00")
         resp = self._exec_session_cmd(
             cmd,
-            matcher=lambda d: d[0] == 0xBB and d[1] == CMD_UNLOCK,
+            matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_UNLOCK,
             timeout_ms=12000,
         )
         if resp[15] != 0:
@@ -777,7 +778,7 @@ class YaleBLEClient:
         assert self._session is not None
         cmd = build_clear_pin_command(self._session, slot)
         resp = self._exec_session_cmd(
-            cmd, matcher=lambda d: d[0] == 0xBB and d[1] == CMD_KEYCODE_CLEAR
+            cmd, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_KEYCODE_CLEAR
         )
         if resp[15] != 0:
             raise YaleBLEError(f"delete_pin failed: 0x{resp[15]:02x}", code=resp[15])
@@ -801,21 +802,21 @@ class YaleBLEClient:
 
         cmd_set = build_set_pin_command(self._session, pin)
         resp_set = self._exec_session_cmd(
-            cmd_set, matcher=lambda d: d[0] == 0xBB and d[1] == CMD_KEYCODE_SET
+            cmd_set, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_KEYCODE_SET
         )
         if resp_set[15] != 0:
             raise YaleBLEError(f"KEYCODE_SET failed: 0x{resp_set[15]:02x}", code=resp_set[15])
 
         cmd_acc = build_schedule_command(self._session, valid_from=valid_from, valid_to=valid_to)
         resp_acc = self._exec_session_cmd(
-            cmd_acc, matcher=lambda d: d[0] == 0xBB and d[1] == CMD_KEYCODE_ACCESS
+            cmd_acc, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_KEYCODE_ACCESS
         )
         if resp_acc[15] != 0:
             raise YaleBLEError(f"KEYCODE_ACCESS failed: 0x{resp_acc[15]:02x}", code=resp_acc[15])
 
         cmd_com = build_commit_pin_command(self._session, pin, slot)
         resp_com = self._exec_session_cmd(
-            cmd_com, matcher=lambda d: d[0] == 0xBB and d[1] == CMD_KEYCODE_COMMIT
+            cmd_com, matcher=lambda d: d[0] in (0xAA, 0xBB) and d[1] == CMD_KEYCODE_COMMIT
         )
         if resp_com[15] != 0:
             raise YaleBLEError(f"KEYCODE_COMMIT failed: 0x{resp_com[15]:02x}", code=resp_com[15])
@@ -837,7 +838,7 @@ class YaleBLEClient:
             resp = self._exec_session_cmd(
                 cmd,
                 matcher=lambda d, s=slot: (
-                    d[0] == 0xBB
+                    d[0] in (0xAA, 0xBB)
                     and d[1] == CMD_KEYCODE_GET
                     and int.from_bytes(d[4:6], "little") == s
                 ),
