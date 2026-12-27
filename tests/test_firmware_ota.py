@@ -126,3 +126,27 @@ def test_ota_client_check_for_update(mpy_env: MicroPythonEnvironment) -> None:
     )
     assert ota.confirm_healthy() is True
     assert ota.is_pending() is False
+
+
+def test_build_firmware_bundle_validates_with_ota(
+    mpy_env: MicroPythonEnvironment, tmp_path: Path
+) -> None:
+    import ota
+
+    from scripts.build_release import build_firmware_bundle
+
+    fw_dir = REPO_ROOT / "firmware" / "micropython"
+    bundle_path = build_firmware_bundle(
+        firmware_dir=fw_dir,
+        output_dir=tmp_path / "dist",
+        version="0.27.6",
+        tag="v0.27.6",
+    )
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    assert bundle["version"] == "0.27.6"
+    assert bundle["tag"] == "v0.27.6"
+    assert "main.py" in bundle["files"]
+    assert "config.json" not in bundle["files"]
+
+    ok, msg = ota.validate_bundle(bundle, current_version="0.27.5")
+    assert ok is True, msg

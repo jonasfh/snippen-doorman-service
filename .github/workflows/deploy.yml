@@ -1,0 +1,66 @@
+name: Deploy & Release Tagging
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag-release:
+    name: Tag Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Extract Firmware Version
+        id: get_version
+        run: |
+          VERSION=$(python -c 'import re; from pathlib import Path; content = Path("firmware/micropython/version.py").read_text(encoding="utf-8"); match = re.search(r"FIRMWARE_VERSION\s*=\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]", content); print(match.group(1).strip())')
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Check Existing Git Tag
+        id: check_tag
+        run: |
+          TAG="${{ steps.get_version.outputs.tag }}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists. Skipping tag creation."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tag ${TAG} does not exist yet. Will create tag."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create and Push Git Tag
+        if: steps.check_tag.outputs.exists == 'false'
+        run: |
+          TAG="${{ steps.get_version.outputs.tag }}"
+          VERSION="${{ steps.get_version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Release ${TAG} - version ${VERSION}"
+          git push origin "${TAG}"
+          echo "Successfully created and pushed tag ${TAG}"
+
+      - name: Build Release Artifacts, Firmware Bundle, and Create GitHub Release
+        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.get_version.outputs.tag }}"
+          VERSION="${{ steps.get_version.outputs.version }}"
+          python -m pip install --upgrade build
+          python scripts/build_release.py --version "${VERSION}" --tag "${TAG}"
+          gh release create "${TAG}" dist/* --title "${TAG}" --generate-notes
+          echo "Successfully created GitHub Release for ${TAG} with build assets and firmware_bundle.json."
