@@ -311,6 +311,11 @@ class SyncEngine:
             # Push status snapshot to WordPress
             reservations_payload = []
             provisioned_on_locks = []
+            slots_by_mac: dict[str, dict[str, str | None]] = {}
+            for lock_cfg in self.locks_config:
+                mac = lock_cfg.get("ble_mac", "").upper()
+                slots_by_mac[mac] = {str(s): None for s in range(3, 10)}
+
             for rec in self.store.list_reservations():
                 b_id = rec["booking_id"]
                 v_from = format_utc_iso(rec["valid_from_ts"]) if rec.get("valid_from_ts") else None
@@ -330,6 +335,8 @@ class SyncEngine:
                         slot = self.store.get_slot_for_booking(mac, b_id)
                         if slot is None:
                             continue
+                        if mac in slots_by_mac and 3 <= int(slot) <= 9:
+                            slots_by_mac[mac][str(slot)] = b_id
                         provisioned_on_locks.append(
                             {
                                 "booking_id": b_id,
@@ -345,6 +352,13 @@ class SyncEngine:
                             }
                         )
 
+            locks_payload = []
+            for entry in self.last_lock_telemetry:
+                item = dict(entry)
+                mac = str(item.get("address", "")).upper()
+                item["slots"] = slots_by_mac.get(mac, {})
+                locks_payload.append(item)
+
             iso_now = format_utc_iso(now)
             status_payload = {
                 "service_id": self.service_info.get("id", "doorman-esp32"),
@@ -352,7 +366,7 @@ class SyncEngine:
                 "generated_at": iso_now,
                 "lock_id": self.lock_id,
                 "timestamp": iso_now,
-                "locks": self.last_lock_telemetry,
+                "locks": locks_payload,
                 "reservations_in_db": reservations_payload,
                 "provisioned_on_locks": provisioned_on_locks,
             }

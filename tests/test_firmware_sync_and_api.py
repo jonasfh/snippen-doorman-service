@@ -384,6 +384,8 @@ def test_provisioned_on_locks_and_daily_retry_on_failure(
     assert body1["provisioned_on_locks"][0]["booking_id"] == "74"
     assert body1["provisioned_on_locks"][0]["pin"] == "347387"
     assert 3 <= body1["provisioned_on_locks"][0]["slot"] <= 9
+    slot_str = str(body1["provisioned_on_locks"][0]["slot"])
+    assert body1["locks"][0]["slots"][slot_str] == "74"
     assert "error" in body1["locks"][0]
 
     # Cycle 2 (30s later): retry cooldown (<60s) prevents immediate BLE poll
