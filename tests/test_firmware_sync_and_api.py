@@ -235,3 +235,80 @@ def test_main_boot_button_irq_wakes_sleep_loop(mpy_env: MicroPythonEnvironment) 
     assert main._boot_requested is True
     assert main._sleep_feeding_wdt(10, None, btn) is True
     assert main._boot_requested is False
+
+
+def test_parse_http_date_to_rtc_and_https_fallback(
+    mpy_env: MicroPythonEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import main
+
+    assert main.parse_http_date_to_rtc("Sun, 27 Dec 2026 15:51:57 GMT") == (
+        2026,
+        12,
+        27,
+        0,
+        15,
+        51,
+        57,
+        0,
+    )
+    assert main.parse_http_date_to_rtc("invalid") is None
+
+    rtc_calls: list[tuple] = []
+
+    class FakeRTC:
+        def datetime(self, val: tuple) -> None:
+            rtc_calls.append(val)
+
+    monkeypatch.setattr(main, "ntptime", None)
+    monkeypatch.setattr(main.machine, "RTC", lambda: FakeRTC(), raising=False)
+    monkeypatch.setattr(
+        main.requests,
+        "head",
+        lambda url, headers=None, **kw: MockResponse(
+            200, headers={"Date": "Sun, 27 Dec 2026 15:51:57 GMT"}
+        ),
+        raising=False,
+    )
+
+    assert main.sync_ntp("https://vestreholmensameie.no/") is True
+    assert rtc_calls == [(2026, 12, 27, 0, 15, 51, 57, 0)]
+
+
+def test_status_payload_includes_service_identity_and_generated_at(
+    mpy_env: MicroPythonEnvironment, tmp_path: Path
+) -> None:
+    import snippen_api
+    import store
+    import sync_engine
+
+    mpy_env.mock_urequests.get_handler = lambda url, headers=None, **kw: MockResponse(
+        200, json_data={"bookings": []}
+    )
+    engine = sync_engine.SyncEngine(
+        api_client=snippen_api.SnippenApiClient(),
+        store=store.FirmwareStore(str(tmp_path / "r.json"), str(tmp_path / "s.json")),
+        locks_config=[
+            {
+                "name": "Festsalen",
+                "ble_mac": "98:1B:B5:0B:BB:35",
+                "offline_key": "00" * 16,
+                "key_slot": 4,
+            }
+        ],
+        lock_client_factory=lambda m, k, s: MockYaleClient(m, k, s),
+        lock_id="1",
+        service_info={
+            "id": "doorman-489d31d5ba94",
+            "name": "Doorman ESP32 (doorman-489d31d5ba94)",
+            "version": "0.27.5",
+        },
+    )
+    res = engine.sync_once(now_unix=1798387200)
+    assert res["status_pushed"] is True
+
+    post_req = [r for r in mpy_env.mock_urequests.requests_log if r["method"] == "POST"][-1]
+    body = post_req["json"] if post_req["json"] is not None else json.loads(post_req["data"])
+    assert body["service_id"] == "doorman-489d31d5ba94"
+    assert body["service"]["version"] == "0.27.5"
+    assert body["generated_at"] == "2026-12-27T16:00:00Z"

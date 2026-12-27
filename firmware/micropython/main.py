@@ -18,6 +18,19 @@ except ImportError:
     ntptime = None
 
 try:
+    import network
+except ImportError:
+    network = None
+
+try:
+    import urequests as requests
+except ImportError:
+    try:
+        import requests
+    except ImportError:
+        requests = None
+
+try:
     import utime as time
 except ImportError:
     import time
@@ -103,19 +116,113 @@ def _sleep_feeding_wdt(seconds: float, wdt: object | None, button: ButtonHandler
     return False
 
 
-def sync_ntp() -> bool:
-    """Synchronize ESP32 RTC via NTP with fallback servers."""
-    if ntptime is None:
-        return False
-    for host in ("time.google.com", "time.cloudflare.com", "pool.ntp.org"):
+_MONTH_MAP = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+
+def parse_http_date_to_rtc(
+    date_str: str,
+) -> tuple[int, int, int, int, int, int, int, int] | None:
+    """Parse RFC 2822 HTTP Date header into MicroPython RTC.datetime() 8-tuple."""
+    if not date_str or not isinstance(date_str, str):
+        return None
+    parts = date_str.strip().split()
+    # Expected: ['Sun,', '27', 'Dec', '2026', '15:51:57', 'GMT']
+    if len(parts) < 5:
+        return None
+    try:
+        day = int(parts[1])
+        month = _MONTH_MAP.get(parts[2].lower())
+        if month is None:
+            return None
+        year = int(parts[3])
+        hms = parts[4].split(":")
+        if len(hms) != 3:
+            return None
+        hour, minute, second = int(hms[0]), int(hms[1]), int(hms[2])
+        return (year, month, day, 0, hour, minute, second, 0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def sync_ntp(fallback_url: str | None = None) -> bool:
+    """Synchronize ESP32 RTC via NTP with HTTPS Date-header fallback."""
+    if ntptime is not None:
+        for host in ("time.google.com", "time.cloudflare.com", "pool.ntp.org"):
+            try:
+                ntptime.host = host
+                ntptime.settime()
+                print(f"[main] NTP time synchronized ({host}).")
+                return True
+            except Exception as exc:  # noqa: BLE001
+                print(f"[main] Warning: NTP sync via {host} failed: {exc}")
+
+    url = (fallback_url or "https://vestreholmensameie.no/").strip()
+    if requests is not None and machine is not None and hasattr(machine, "RTC") and url:
+        res = None
         try:
-            ntptime.host = host
-            ntptime.settime()
-            print(f"[main] NTP time synchronized ({host}).")
-            return True
+            res = requests.head(url)
+            headers = getattr(res, "headers", None) or {}
+            date_hdr = headers.get("Date") or headers.get("date")
+            rtc_tuple = parse_http_date_to_rtc(date_hdr) if date_hdr else None
+            if rtc_tuple is not None:
+                machine.RTC().datetime(rtc_tuple)
+                print(f"[main] RTC synchronized via HTTPS Date header ({date_hdr}).")
+                return True
         except Exception as exc:  # noqa: BLE001
-            print(f"[main] Warning: NTP sync via {host} failed: {exc}")
+            print(f"[main] Warning: HTTPS Date sync via {url} failed: {exc}")
+        finally:
+            if res is not None and hasattr(res, "close"):
+                try:
+                    res.close()
+                except Exception:  # noqa: BLE001, S110
+                    pass
+
     return False
+
+
+def get_service_info(cfg: dict) -> dict:
+    """Resolve ESP32 node identity and network metadata for status reporting."""
+    mac_hex = ""
+    ip_addr = ""
+    if network is not None and hasattr(network, "WLAN"):
+        try:
+            wlan = network.WLAN(network.STA_IF)
+            raw_mac = wlan.config("mac")
+            if raw_mac:
+                mac_hex = raw_mac.hex()
+            if hasattr(wlan, "isconnected") and wlan.isconnected():
+                ip_addr = str(wlan.ifconfig()[0])
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    if not mac_hex and machine is not None and hasattr(machine, "unique_id"):
+        try:
+            mac_hex = machine.unique_id().hex()
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    service_id = f"doorman-{mac_hex}" if mac_hex else "doorman-esp32"
+    board = cfg.get("board_profile", "esp32")
+    return {
+        "id": service_id,
+        "name": f"Doorman ESP32 ({service_id})",
+        "version": FIRMWARE_VERSION,
+        "hostname": f"snippen-{board}",
+        "ip_address": ip_addr,
+    }
 
 
 def run_ble_provisioning(cfg: dict, wdt: object | None = None) -> None:
@@ -140,7 +247,7 @@ def run_once(cfg: dict, engine: SyncEngine, wdt: object | None = None) -> dict:
         return {"ok": False, "reason": "no_wifi_configured"}
     if not wifi.ensure_connected(ssid, pwd, timeout_sec=cfg.get("wifi_connect_timeout_sec", 20)):
         return {"ok": False, "reason": "wifi_disconnected"}
-    sync_ntp()
+    sync_ntp(cfg.get("snippen_api_base_url"))
     res = engine.sync_once()
     if gc is not None:
         gc.collect()
@@ -177,7 +284,7 @@ def main(max_iterations: int | None = None) -> None:
             cfg.get("wifi_password", ""),
             timeout_sec=cfg.get("wifi_connect_timeout_sec", 20),
         )
-        sync_ntp()
+        sync_ntp(cfg.get("snippen_api_base_url"))
 
     if ota.is_pending():
         ota.confirm_healthy()
@@ -209,6 +316,7 @@ def main(max_iterations: int | None = None) -> None:
         lock_id=cfg.get("lock_id", ""),
         lead_time_min=cfg.get("provision_lead_time_min", 60),
         rtc_sync_interval_sec=cfg.get("rtc_sync_interval_sec", 86400),
+        service_info=get_service_info(cfg),
     )
 
     iteration = 0
@@ -248,6 +356,7 @@ def main(max_iterations: int | None = None) -> None:
                 lock_id=cfg.get("lock_id", ""),
                 lead_time_min=cfg.get("provision_lead_time_min", 60),
                 rtc_sync_interval_sec=cfg.get("rtc_sync_interval_sec", 86400),
+                service_info=get_service_info(cfg),
             )
 
 
