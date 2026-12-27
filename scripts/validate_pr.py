@@ -84,7 +84,7 @@ def get_latest_git_tag(repo_root: Path) -> tuple[str | None, Version | None]:
             text=True,
             check=True,
         )
-    except (subprocess.SubprocessError, OSError):
+    except subprocess.SubprocessError, OSError:
         return None, None
 
     tags = [line.strip() for line in result.stdout.splitlines() if line.strip()]
@@ -161,6 +161,33 @@ def check_changelog(repo_root: Path, current_version_str: str, base_ref: str | N
     return True
 
 
+def check_firmware_version_bump(repo_root: Path, base_ref: str | None = None) -> bool:
+    """Ensure firmware/micropython/version.py is updated when firmware files change."""
+    if not base_ref:
+        return True
+    try:
+        diff_res = subprocess.run(
+            ["git", "diff", "--name-only", f"{base_ref}...HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except subprocess.SubprocessError, OSError:
+        return True
+    if diff_res.returncode != 0:
+        return True
+
+    changed_files = [f.strip() for f in diff_res.stdout.splitlines() if f.strip()]
+    fw_changed = [f for f in changed_files if f.startswith("firmware/micropython/")]
+    if fw_changed and "firmware/micropython/version.py" not in fw_changed:
+        raise ValueError(
+            "Files in firmware/micropython/ were modified, but firmware/micropython/version.py "
+            "was not updated. Please bump FIRMWARE_VERSION for OTA releases."
+        )
+    return True
+
+
 def check_formatting_hygiene(repo_root: Path) -> bool:
     """Verify all text files have no trailing whitespace and exactly one EOF newline."""
     formatting_errors: list[str] = []
@@ -173,7 +200,7 @@ def check_formatting_hygiene(repo_root: Path) -> bool:
                 continue
             try:
                 content = p.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
+            except UnicodeDecodeError, OSError:
                 continue
 
             rel_path = str(p.relative_to(repo_root))
@@ -298,6 +325,7 @@ def main() -> int:
         check_version_bump(current_version, latest_tag)
 
         check_changelog(repo_root, version_str, base_ref=args.base)
+        check_firmware_version_bump(repo_root, base_ref=args.base)
         check_conventional_commits(repo_root, base_ref=args.base, pr_title=args.pr_title)
 
         print("🎉 All PR validation checks passed successfully!")
