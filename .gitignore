@@ -24,3 +24,4 @@ diag.json
 apk_analysis/
 *.apk
 *.code-workspace
+.worktrees/
