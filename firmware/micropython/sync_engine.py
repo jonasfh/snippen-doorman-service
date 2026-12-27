@@ -10,6 +10,11 @@ try:
 except ImportError:
     import time
 
+try:
+    from version import FIRMWARE_VERSION
+except ImportError:
+    FIRMWARE_VERSION = "0.27.5"
+
 MICROPYTHON_EPOCH_OFFSET = 946684800
 
 
@@ -98,6 +103,7 @@ class SyncEngine:
         lock_id: str = "",
         lead_time_min: int = 60,
         rtc_sync_interval_sec: int = 86400,
+        service_info: dict | None = None,
     ) -> None:
         self.api = api_client
         self.store = store
@@ -106,6 +112,11 @@ class SyncEngine:
         self.lock_id = lock_id
         self.lead_time_sec = int(lead_time_min) * 60
         self.rtc_sync_interval_sec = int(rtc_sync_interval_sec)
+        self.service_info = service_info or {
+            "id": "doorman-esp32",
+            "name": "Doorman ESP32",
+            "version": FIRMWARE_VERSION,
+        }
         self._last_rtc_sync_ts = 0
         self.last_lock_telemetry: list[dict] = []
 
@@ -260,7 +271,12 @@ class SyncEngine:
                 telemetry = []
                 for lock_cfg, client in clients:
                     mac = lock_cfg["ble_mac"].upper()
-                    entry = {"name": lock_cfg.get("name", mac), "address": mac}
+                    entry = {
+                        "name": lock_cfg.get("name", mac),
+                        "address": mac,
+                        "key_slot": int(lock_cfg.get("key_slot", 1)),
+                        "lock_id": self.lock_id or "1",
+                    }
                     try:
                         client.set_rtc(now)
                         st = client.get_status()
@@ -292,9 +308,13 @@ class SyncEngine:
                     }
                 )
 
+            iso_now = format_utc_iso(now)
             status_payload = {
+                "service_id": self.service_info.get("id", "doorman-esp32"),
+                "service": dict(self.service_info),
+                "generated_at": iso_now,
                 "lock_id": self.lock_id,
-                "timestamp": format_utc_iso(now),
+                "timestamp": iso_now,
                 "locks": self.last_lock_telemetry,
                 "reservations_in_db": reservations_payload,
             }
