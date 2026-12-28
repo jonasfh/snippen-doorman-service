@@ -3,7 +3,9 @@
 
 Usage:
     python scripts/deploy_firmware.py deploy [--port /dev/ttyACM0] [--clean] [--reset] [--dry-run]
-    python scripts/deploy_firmware.py config [KEY [VALUE]] [--port /dev/ttyACM0] [--no-reset]
+    python scripts/deploy_firmware.py config set <KEY> <VALUE> [--port /dev/ttyACM0] [--no-reset]
+    python scripts/deploy_firmware.py config get <KEY> [--port /dev/ttyACM0] [--json]
+    python scripts/deploy_firmware.py config list [--port /dev/ttyACM0] [--json]
     python scripts/deploy_firmware.py ls [--port /dev/ttyACM0]
     python scripts/deploy_firmware.py repl [--port /dev/ttyACM0]
     python scripts/deploy_firmware.py reset [--port /dev/ttyACM0]
@@ -523,7 +525,7 @@ def device_config(
     return 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     common_parser = argparse.ArgumentParser(add_help=False)
     common_parser.add_argument(
         "--port",
@@ -621,36 +623,71 @@ def main() -> int:
         parents=[common_parser],
         help="Read or update ESP32 config.json without editing JSON manually",
     )
-    config_parser.add_argument(
+    config_subparsers = config_parser.add_subparsers(dest="config_command", required=True)
+
+    config_set_parser = config_subparsers.add_parser(
+        "set",
+        parents=[common_parser],
+        help="Update a configuration setting on ESP32",
+    )
+    config_set_parser.add_argument(
         "key",
-        nargs="?",
-        default=None,
         help="Config key or .env alias (e.g. sync_interval_sec or SNIPPEN_DOORMAN_SYNC_INTERVAL)",
     )
-    config_parser.add_argument(
+    config_set_parser.add_argument(
         "value",
-        nargs="?",
-        default=None,
-        help="New value to set (omit to read current value)",
+        help="New value to set",
     )
-    config_parser.add_argument(
-        "--show-secrets",
-        action="store_true",
-        help="Display unmasked secrets (tokens, passwords, lock keys)",
-    )
-    config_parser.add_argument(
+    config_set_parser.add_argument(
         "--no-reset",
         action="store_true",
         help="Do not reset device after updating configuration",
     )
-    config_parser.add_argument(
+    config_set_parser.add_argument(
+        "--show-secrets",
+        action="store_true",
+        help="Display unmasked secret value when updating",
+    )
+
+    config_get_parser = config_subparsers.add_parser(
+        "get",
+        parents=[common_parser],
+        help="Read a single configuration setting from ESP32",
+    )
+    config_get_parser.add_argument(
+        "key",
+        help="Config key or .env alias (e.g. sync_interval_sec or SNIPPEN_DOORMAN_SYNC_INTERVAL)",
+    )
+    config_get_parser.add_argument(
+        "--show-secrets",
+        action="store_true",
+        help="Display unmasked secrets (tokens, passwords, lock keys)",
+    )
+    config_get_parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
-        help="Output configuration as JSON when reading",
+        help="Output configuration as JSON",
     )
 
-    args = parser.parse_args()
+    config_list_parser = config_subparsers.add_parser(
+        "list",
+        parents=[common_parser],
+        help="List all configuration settings from ESP32",
+    )
+    config_list_parser.add_argument(
+        "--show-secrets",
+        action="store_true",
+        help="Display unmasked secrets (tokens, passwords, lock keys)",
+    )
+    config_list_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output configuration as JSON",
+    )
+
+    args = parser.parse_args(argv)
 
     repo_root = Path(__file__).resolve().parent.parent
     port = getattr(args, "port", None)
@@ -687,12 +724,26 @@ def main() -> int:
     elif args.command == "run":
         return run_script_on_device(args.script, port=port, dry_run=dry_run)
     elif args.command == "config":
+        if args.config_command == "set":
+            return device_config(
+                port=port,
+                key=args.key,
+                value=args.value,
+                show_secrets=args.show_secrets,
+                do_reset=not args.no_reset,
+                dry_run=dry_run,
+            )
+        if args.config_command == "get":
+            return device_config(
+                port=port,
+                key=args.key,
+                show_secrets=args.show_secrets,
+                as_json=args.as_json,
+                dry_run=dry_run,
+            )
         return device_config(
             port=port,
-            key=args.key,
-            value=args.value,
             show_secrets=args.show_secrets,
-            do_reset=not args.no_reset,
             as_json=args.as_json,
             dry_run=dry_run,
         )

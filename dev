@@ -136,7 +136,7 @@ Tooling (runs in ephemeral doorman-tools container with bluez/adb/USB):
   test               Run pytest
   lint               Run ruff check
   lint:fix           Run ruff check --fix && ruff format
-  config [key [val]] Read or update ESP32 config.json via USB
+  config <set|get|list> Read or update ESP32 config.json via USB
   deploy [args...]   Run scripts/deploy_firmware.py against USB ESP32
   mpremote [args...] Run mpremote against USB ESP32
   esptool [args...]  Run esptool against USB ESP32
