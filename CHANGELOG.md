@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0] - 2026-12-28
+
+### Added
+- Lagt til `./dev config [KEY [VALUE]]` (via `scripts/deploy_firmware.py config`) for å lese og oppdatere ESP32 `config.json` direkte over USB uten manuell JSON-redigering, med støtte for både `.env`-nøkkelnavn (f.eks. `SNIPPEN_DOORMAN_SYNC_INTERVAL`) og native `config.json`-nøkler (#122).
+
 ## [0.27.7] - 2026-12-27
 
 ### Fixed
