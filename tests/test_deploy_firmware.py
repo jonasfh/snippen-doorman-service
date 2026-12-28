@@ -10,6 +10,7 @@ import pytest
 from scripts.deploy_firmware import (
     coerce_config_value,
     device_config,
+    main,
     mask_config_for_display,
     resolve_config_key,
 )
@@ -149,3 +150,71 @@ def test_device_config_read_single_and_all(capsys: pytest.CaptureFixture[str]) -
         assert rc_all == 0
         assert "sync_interval_sec = 60" in out_all
         assert "wifi_password = 'secr****'" in out_all
+
+
+def test_cli_config_set_get_list_dispatch() -> None:
+    """CLI routes config set, get, and list subcommands properly."""
+    with patch("scripts.deploy_firmware.device_config", return_value=0) as m_cfg:
+        assert main(["config", "set", "SNIPPEN_DOORMAN_SYNC_INTERVAL", "60", "--dry-run"]) == 0
+        m_cfg.assert_called_once_with(
+            port=None,
+            key="SNIPPEN_DOORMAN_SYNC_INTERVAL",
+            value="60",
+            show_secrets=False,
+            do_reset=True,
+            dry_run=True,
+        )
+
+    with patch("scripts.deploy_firmware.device_config", return_value=0) as m_cfg:
+        assert main(["config", "get", "SNIPPEN_DOORMAN_SYNC_INTERVAL", "--dry-run"]) == 0
+        m_cfg.assert_called_once_with(
+            port=None,
+            key="SNIPPEN_DOORMAN_SYNC_INTERVAL",
+            show_secrets=False,
+            as_json=False,
+            dry_run=True,
+        )
+
+    with patch("scripts.deploy_firmware.device_config", return_value=0) as m_cfg:
+        assert main(["config", "list", "--json", "--dry-run"]) == 0
+        m_cfg.assert_called_once_with(
+            port=None,
+            show_secrets=False,
+            as_json=True,
+            dry_run=True,
+        )
+
+
+def test_cli_config_set_get_list_dispatch() -> None:
+    """CLI routes config set, get, and list subcommands properly."""
+    with patch("scripts.deploy_firmware.device_config", return_value=0) as m_cfg:
+        assert (
+            main(["config", "set", "SNIPPEN_DOORMAN_SYNC_INTERVAL", "60", "--dry-run"]) == 0
+        )
+        m_cfg.assert_called_once_with(
+            port=None,
+            key="SNIPPEN_DOORMAN_SYNC_INTERVAL",
+            value="60",
+            show_secrets=False,
+            do_reset=True,
+            dry_run=True,
+        )
+
+    with patch("scripts.deploy_firmware.device_config", return_value=0) as m_cfg:
+        assert main(["config", "get", "SNIPPEN_DOORMAN_SYNC_INTERVAL", "--dry-run"]) == 0
+        m_cfg.assert_called_once_with(
+            port=None,
+            key="SNIPPEN_DOORMAN_SYNC_INTERVAL",
+            show_secrets=False,
+            as_json=False,
+            dry_run=True,
+        )
+
+    with patch("scripts.deploy_firmware.device_config", return_value=0) as m_cfg:
+        assert main(["config", "list", "--json", "--dry-run"]) == 0
+        m_cfg.assert_called_once_with(
+            port=None,
+            show_secrets=False,
+            as_json=True,
+            dry_run=True,
+        )
