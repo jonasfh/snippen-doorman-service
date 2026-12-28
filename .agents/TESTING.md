@@ -20,9 +20,16 @@ ruff format --check .
 # Project-wide formatting (Python, Markdown, JSON, YAML, TOML)
 python scripts/format.py
 
-# PR validation (SemVer and CHANGELOG check)
-python scripts/validate_pr.py
+# PR validation (SemVer, CHANGELOG, and Conventional Commits check)
+python scripts/validate_pr.py --base origin/main --pr-title "<type>(scope): <description> (#<id>)"
 ```
+
+## Pre-Push PR Validator Parity (Mandatory)
+Before pushing to a PR branch, **always** run the exact same checks that `.github/workflows/pr-validator.yml` executes (using `./dev` or the `doorman-tools` container so the same Python/Ruff/packaging versions are used):
+1. **Formatting hygiene**: Run `python scripts/format.py` inside `doorman-tools` (not just on host without `ruff`), then verify `git diff --exit-code` is clean after staging/committing.
+2. **Ruff linter**: `./dev lint` (`ruff check .`).
+3. **Full test suite**: `./dev test` (`pytest`).
+4. **PR metadata & SemVer**: `python scripts/validate_pr.py --base origin/main --pr-title "<pr-title>"` inside `doorman-tools`.
 
 ## Mandatory Python Rules
 - **Create tests**: Create unit or integration tests in `tests/` for all new functionality.
