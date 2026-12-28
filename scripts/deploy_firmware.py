@@ -3,6 +3,7 @@
 
 Usage:
     python scripts/deploy_firmware.py deploy [--port /dev/ttyACM0] [--clean] [--reset] [--dry-run]
+    python scripts/deploy_firmware.py config [KEY [VALUE]] [--port /dev/ttyACM0] [--no-reset]
     python scripts/deploy_firmware.py ls [--port /dev/ttyACM0]
     python scripts/deploy_firmware.py repl [--port /dev/ttyACM0]
     python scripts/deploy_firmware.py reset [--port /dev/ttyACM0]
@@ -13,16 +14,72 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 for venv_site in Path("/home/vscode/.venv/lib").glob("python*/site-packages"):
     if venv_site.is_dir() and str(venv_site) not in sys.path:
         sys.path.insert(0, str(venv_site))
 
 EXCLUDE_FILES = {"config_local.py", "config.local.py", "config.json"}
+
+CONFIG_FIELD_TYPES: dict[str, type] = {
+    "board_profile": str,
+    "pin_boot_button": int,
+    "button_debounce_ms": int,
+    "provisioning_timeout_sec": int,
+    "wifi_ssid": str,
+    "wifi_password": str,
+    "wifi_connect_timeout_sec": int,
+    "snippen_api_base_url": str,
+    "snippen_api_token": str,
+    "lock_id": str,
+    "locks": list,
+    "sync_interval_sec": int,
+    "offline_retry_interval_sec": int,
+    "provision_lead_time_min": int,
+    "rtc_sync_interval_sec": int,
+    "watchdog_timeout_sec": int,
+    "ota_repo": str,
+    "ota_bundle_url": str,
+    "ota_stability_timeout_sec": int,
+    "ota_check_on_boot": bool,
+}
+
+CONFIG_KEY_ALIASES: dict[str, str] = {
+    "SNIPPEN_DOORMAN_SYNC_INTERVAL": "sync_interval_sec",
+    "SYNC_INTERVAL_SEC": "sync_interval_sec",
+    "SNIPPEN_DOORMAN_OFFLINE_RETRY_INTERVAL": "offline_retry_interval_sec",
+    "OFFLINE_RETRY_INTERVAL_SEC": "offline_retry_interval_sec",
+    "SNIPPEN_PIN_LEAD_TIME_MINUTES": "provision_lead_time_min",
+    "SNIPPEN_LEAD_TIME_MINUTES": "provision_lead_time_min",
+    "PROVISION_LEAD_TIME_MIN": "provision_lead_time_min",
+    "SNIPPEN_DOORMAN_API_URL": "snippen_api_base_url",
+    "SNIPPEN_API_BASE_URL": "snippen_api_base_url",
+    "SNIPPEN_DOORMAN_API_TOKEN": "snippen_api_token",
+    "SNIPPEN_API_TOKEN": "snippen_api_token",
+    "WIFI_SSID": "wifi_ssid",
+    "WIFI_PASSWORD": "wifi_password",
+    "WIFI_CONNECT_TIMEOUT_SEC": "wifi_connect_timeout_sec",
+    "LOCK_ID": "lock_id",
+    "LOCKS": "locks",
+    "BOARD_PROFILE": "board_profile",
+    "PIN_BOOT_BUTTON": "pin_boot_button",
+    "BUTTON_DEBOUNCE_MS": "button_debounce_ms",
+    "PROVISIONING_TIMEOUT_SEC": "provisioning_timeout_sec",
+    "RTC_SYNC_INTERVAL_SEC": "rtc_sync_interval_sec",
+    "WATCHDOG_TIMEOUT_SEC": "watchdog_timeout_sec",
+    "OTA_REPO": "ota_repo",
+    "OTA_BUNDLE_URL": "ota_bundle_url",
+    "OTA_STABILITY_TIMEOUT_SEC": "ota_stability_timeout_sec",
+    "OTA_CHECK_ON_BOOT": "ota_check_on_boot",
+}
+
+SECRET_CONFIG_KEYS = {"wifi_password", "snippen_api_token"}
 
 
 def find_default_port() -> str | None:
@@ -262,6 +319,210 @@ def run_script_on_device(script_path: str, port: str | None, dry_run: bool = Fal
     return run_mpremote_command(cmd, dry_run=dry_run)
 
 
+def resolve_config_key(raw_key: str) -> str:
+    """Resolve a native config.json key or .env-style alias to a canonical config key."""
+    cleaned = raw_key.strip()
+    if not cleaned:
+        raise ValueError("Configuration key cannot be empty.")
+
+    upper_key = cleaned.upper()
+    if upper_key in CONFIG_KEY_ALIASES:
+        return CONFIG_KEY_ALIASES[upper_key]
+
+    lower_key = cleaned.lower()
+    if lower_key in CONFIG_FIELD_TYPES:
+        return lower_key
+
+    valid_keys = ", ".join(sorted(CONFIG_FIELD_TYPES))
+    raise ValueError(f"Unknown configuration key '{raw_key}'. Valid keys: {valid_keys}")
+
+
+def coerce_config_value(key: str, raw_value: str, raw_key: str | None = None) -> Any:
+    """Coerce a CLI string value into the target type for the given config key."""
+    target_type = CONFIG_FIELD_TYPES.get(key)
+    if target_type is None:
+        raise ValueError(f"Unknown configuration key '{key}'.")
+
+    val_str = raw_value.strip()
+    if raw_key and raw_key.strip().upper() == "SNIPPEN_DOORMAN_API_URL":
+        val_str = val_str.removesuffix("/").removesuffix("/door")
+
+    if target_type is int:
+        try:
+            return int(float(val_str))
+        except ValueError as exc:
+            raise ValueError(f"Key '{key}' requires an integer value, got '{raw_value}'.") from exc
+
+    if target_type is bool:
+        lower_val = val_str.lower()
+        if lower_val in {"true", "1", "yes", "on"}:
+            return True
+        if lower_val in {"false", "0", "no", "off"}:
+            return False
+        raise ValueError(
+            f"Key '{key}' requires a boolean value (true/false/1/0), got '{raw_value}'."
+        )
+
+    if target_type is list:
+        try:
+            parsed = json.loads(val_str)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Key '{key}' requires valid JSON list, got '{raw_value}'.") from exc
+        if not isinstance(parsed, list):
+            raise ValueError(f"Key '{key}' requires a JSON list, got {type(parsed).__name__}.")
+        return parsed
+
+    return val_str
+
+
+def mask_config_for_display(cfg: dict[str, Any], show_secrets: bool = False) -> dict[str, Any]:
+    """Return a copy of config with sensitive values masked unless show_secrets is True."""
+    if show_secrets:
+        return dict(cfg)
+
+    masked: dict[str, Any] = {}
+    for k, v in cfg.items():
+        if k in SECRET_CONFIG_KEYS and isinstance(v, str) and v:
+            masked[k] = f"{v[:4]}****" if len(v) > 4 else "****"
+        elif k == "locks" and isinstance(v, list):
+            masked_locks = []
+            for item in v:
+                if isinstance(item, dict):
+                    lock_copy = dict(item)
+                    if isinstance(lock_copy.get("key"), str) and lock_copy["key"]:
+                        lock_copy["key"] = "****"
+                    masked_locks.append(lock_copy)
+                else:
+                    masked_locks.append(item)
+            masked[k] = masked_locks
+        else:
+            masked[k] = v
+    return masked
+
+
+def run_mpremote_capture(cmd: list[str], dry_run: bool = False) -> tuple[int, str, str]:
+    """Execute an mpremote command and return (returncode, stdout, stderr)."""
+    print(f"[config] Running: {' '.join(cmd)}")
+    if dry_run:
+        print("[config] (Dry run - command not executed)")
+        return 0, "", ""
+
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return res.returncode, res.stdout, res.stderr
+    except FileNotFoundError:
+        return 1, "", "mpremote is not installed in the current Python environment."
+    except KeyboardInterrupt:
+        return 130, "", "Aborted by user."
+
+
+def _parse_json_from_stdout(stdout: str) -> dict[str, Any]:
+    """Extract the last JSON object line from mpremote stdout."""
+    for line in reversed(stdout.splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                return parsed
+    raise ValueError(f"Could not parse JSON configuration from device output: {stdout!r}")
+
+
+def device_config(
+    port: str | None,
+    key: str | None = None,
+    value: str | None = None,
+    show_secrets: bool = False,
+    do_reset: bool = True,
+    as_json: bool = False,
+    dry_run: bool = False,
+) -> int:
+    """Read or update ESP32 config.json via mpremote without editing JSON manually."""
+    base_cmd = build_mpremote_base_cmd(port)
+
+    if key is not None and value is not None:
+        try:
+            resolved_key = resolve_config_key(key)
+            coerced_value = coerce_config_value(resolved_key, value, raw_key=key)
+        except ValueError as exc:
+            print(f"[config] ERROR: {exc}")
+            return 1
+
+        payload_json = json.dumps({resolved_key: coerced_value})
+        expr = (
+            "import ujson as json\n"
+            "from config import save_config\n"
+            f"ok = save_config(json.loads({payload_json!r}))\n"
+            "print('OK' if ok else 'ERR')\n"
+        )
+        cmd = [*base_cmd, "exec", expr]
+        ret, stdout, stderr = run_mpremote_capture(cmd, dry_run=dry_run)
+        if dry_run:
+            print(f"[config] Would set {resolved_key} = {coerced_value!r}")
+            return 0
+        if ret != 0 or "OK" not in stdout:
+            err_msg = stderr.strip() or stdout.strip() or f"exit code {ret}"
+            print(f"[config] ERROR: Failed to update {resolved_key}: {err_msg}")
+            return ret if ret != 0 else 1
+
+        display_val = (
+            "****"
+            if (not show_secrets and resolved_key in SECRET_CONFIG_KEYS and coerced_value)
+            else repr(coerced_value)
+        )
+        print(f"[config] Updated {resolved_key} = {display_val} in config.json")
+
+        if do_reset:
+            print("[config] Resetting device so new configuration takes effect...")
+            reset_ret = hardware_reset_device(port)
+            if reset_ret != 0:
+                print("[config] Hardware reset failed, attempting soft-reset fallback...")
+                reset_cmd = [*base_cmd, "soft-reset"]
+                return run_mpremote_command(reset_cmd, dry_run=dry_run)
+        return 0
+
+    resolved_read_key: str | None = None
+    if key is not None:
+        try:
+            resolved_read_key = resolve_config_key(key)
+        except ValueError as exc:
+            print(f"[config] ERROR: {exc}")
+            return 1
+
+    read_expr = (
+        "import ujson as json\nfrom config import load_config\nprint(json.dumps(load_config()))\n"
+    )
+    cmd = [*base_cmd, "exec", read_expr]
+    ret, stdout, stderr = run_mpremote_capture(cmd, dry_run=dry_run)
+    if dry_run:
+        return 0
+    if ret != 0:
+        err_msg = stderr.strip() or stdout.strip() or f"exit code {ret}"
+        print(f"[config] ERROR: Failed to read config from device: {err_msg}")
+        return ret
+
+    try:
+        cfg = _parse_json_from_stdout(stdout)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"[config] ERROR: {exc}")
+        return 1
+
+    masked = mask_config_for_display(cfg, show_secrets=show_secrets)
+    if resolved_read_key is not None:
+        val = masked.get(resolved_read_key)
+        if as_json:
+            print(json.dumps({resolved_read_key: val}, indent=2))
+        else:
+            print(f"{resolved_read_key} = {val!r}")
+        return 0
+
+    if as_json:
+        print(json.dumps(masked, indent=2, sort_keys=True))
+    else:
+        for k in sorted(masked):
+            print(f"{k} = {masked[k]!r}")
+    return 0
+
+
 def main() -> int:
     common_parser = argparse.ArgumentParser(add_help=False)
     common_parser.add_argument(
@@ -355,6 +616,40 @@ def main() -> int:
     )
     run_parser.add_argument("script", help="Path to local python script to execute")
 
+    config_parser = subparsers.add_parser(
+        "config",
+        parents=[common_parser],
+        help="Read or update ESP32 config.json without editing JSON manually",
+    )
+    config_parser.add_argument(
+        "key",
+        nargs="?",
+        default=None,
+        help="Config key or .env alias (e.g. sync_interval_sec or SNIPPEN_DOORMAN_SYNC_INTERVAL)",
+    )
+    config_parser.add_argument(
+        "value",
+        nargs="?",
+        default=None,
+        help="New value to set (omit to read current value)",
+    )
+    config_parser.add_argument(
+        "--show-secrets",
+        action="store_true",
+        help="Display unmasked secrets (tokens, passwords, lock keys)",
+    )
+    config_parser.add_argument(
+        "--no-reset",
+        action="store_true",
+        help="Do not reset device after updating configuration",
+    )
+    config_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output configuration as JSON when reading",
+    )
+
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -391,6 +686,16 @@ def main() -> int:
         return reset_device(port=port, hard=args.hard, dry_run=dry_run)
     elif args.command == "run":
         return run_script_on_device(args.script, port=port, dry_run=dry_run)
+    elif args.command == "config":
+        return device_config(
+            port=port,
+            key=args.key,
+            value=args.value,
+            show_secrets=args.show_secrets,
+            do_reset=not args.no_reset,
+            as_json=args.as_json,
+            dry_run=dry_run,
+        )
 
     return 0
 

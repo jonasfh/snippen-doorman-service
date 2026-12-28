@@ -136,6 +136,7 @@ Tooling (runs in ephemeral doorman-tools container with bluez/adb/USB):
   test               Run pytest
   lint               Run ruff check
   lint:fix           Run ruff check --fix && ruff format
+  config [key [val]] Read or update ESP32 config.json via USB
   deploy [args...]   Run scripts/deploy_firmware.py against USB ESP32
   mpremote [args...] Run mpremote against USB ESP32
   esptool [args...]  Run esptool against USB ESP32
@@ -159,6 +160,7 @@ case "$cmd" in
   test)           run_tool pytest "$@" ;;
   lint)           run_tool ruff check . "$@" ;;
   lint:fix)       run_tool bash -c "ruff check --fix . && ruff format ." ;;
+  config)         run_usb_tool python scripts/deploy_firmware.py config "$@" ;;
   deploy)         run_usb_tool python scripts/deploy_firmware.py "$@" ;;
   mpremote)       run_usb_tool python -m mpremote "$@" ;;
   esptool)        run_usb_tool python -m esptool "$@" ;;
