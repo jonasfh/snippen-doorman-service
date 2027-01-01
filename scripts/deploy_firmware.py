@@ -32,6 +32,8 @@ EXCLUDE_FILES = {"config_local.py", "config.local.py", "config.json"}
 CONFIG_FIELD_TYPES: dict[str, type] = {
     "board_profile": str,
     "pin_boot_button": int,
+    "pin_rgb_led": int,
+    "rgb_led_brightness": int,
     "button_debounce_ms": int,
     "provisioning_timeout_sec": int,
     "wifi_ssid": str,
@@ -71,6 +73,8 @@ CONFIG_KEY_ALIASES: dict[str, str] = {
     "LOCKS": "locks",
     "BOARD_PROFILE": "board_profile",
     "PIN_BOOT_BUTTON": "pin_boot_button",
+    "PIN_RGB_LED": "pin_rgb_led",
+    "RGB_LED_BRIGHTNESS": "rgb_led_brightness",
     "BUTTON_DEBOUNCE_MS": "button_debounce_ms",
     "PROVISIONING_TIMEOUT_SEC": "provisioning_timeout_sec",
     "RTC_SYNC_INTERVAL_SEC": "rtc_sync_interval_sec",

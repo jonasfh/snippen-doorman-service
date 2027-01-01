@@ -46,6 +46,7 @@ import ota
 import wifi
 from button import ButtonHandler
 from snippen_api import SnippenApiClient
+from status_led import StatusLed, resolve_sync_led_state
 from store import FirmwareStore
 from sync_engine import SyncEngine
 from version import FIRMWARE_VERSION
@@ -83,13 +84,20 @@ def _emit_heartbeat_dot(counter: int) -> int:
     return counter
 
 
-def _sleep_feeding_wdt(seconds: float, wdt: object | None, button: ButtonHandler | None) -> bool:
+def _sleep_feeding_wdt(
+    seconds: float,
+    wdt: object | None,
+    button: ButtonHandler | None,
+    led: StatusLed | None = None,
+) -> bool:
     """Sleep in 200ms slices, feeding WDT and polling BOOT button. Returns True if button pressed."""
     global _boot_requested
     remaining_ms = int(seconds * 1000)
     elapsed_ms = 0
     dots = 0
     while remaining_ms > 0:
+        if led is not None:
+            led.tick()
         if _boot_requested or (button is not None and button.poll() == "press"):
             _boot_requested = False
             if dots > 0:
@@ -263,6 +271,12 @@ def main(max_iterations: int | None = None) -> None:
         boot.stop_wdt_feed_timer()
 
     cfg = config.load_config()
+    led = StatusLed(
+        pin_id=cfg.get("pin_rgb_led"),
+        brightness=cfg.get("rgb_led_brightness", 20),
+    )
+    led.set_state("booting")
+
     wdt = None
     if machine is not None and hasattr(machine, "WDT"):
         wdt = machine.WDT(timeout=int(cfg.get("watchdog_timeout_sec", 60)) * 1000)
@@ -275,16 +289,20 @@ def main(max_iterations: int | None = None) -> None:
 
     if not cfg.get("wifi_ssid") or not cfg.get("locks"):
         print("[main] Incomplete configuration; entering BLE provisioning mode...")
+        led.set_state("ble_provisioning")
         run_ble_provisioning(cfg, wdt=wdt)
         cfg = config.load_config()
 
     if cfg.get("wifi_ssid"):
-        wifi.ensure_connected(
+        led.set_state("wifi_connecting")
+        if wifi.ensure_connected(
             cfg["wifi_ssid"],
             cfg.get("wifi_password", ""),
             timeout_sec=cfg.get("wifi_connect_timeout_sec", 20),
-        )
-        sync_ntp(cfg.get("snippen_api_base_url"))
+        ):
+            sync_ntp(cfg.get("snippen_api_base_url"))
+        else:
+            led.set_state("wifi_error")
 
     if ota.is_pending():
         ota.confirm_healthy()
@@ -322,7 +340,9 @@ def main(max_iterations: int | None = None) -> None:
     iteration = 0
     while max_iterations is None or iteration < max_iterations:
         iteration += 1
+        led.set_state("syncing")
         res = run_once(cfg, engine, wdt=wdt)
+        led.set_state(resolve_sync_led_state(res, cfg.get("locks", []), engine.last_lock_telemetry))
         interval = (
             cfg.get("sync_interval_sec", 300)
             if res.get("ok")
@@ -336,8 +356,9 @@ def main(max_iterations: int | None = None) -> None:
             )
         else:
             print(f"[main] Sync incomplete ({res.get('reason', 'error')}) | retry in {interval}s")
-        if _sleep_feeding_wdt(interval, wdt, button):
+        if _sleep_feeding_wdt(interval, wdt, button, led=led):
             print("[main] BOOT button pressed; entering BLE provisioning mode...")
+            led.set_state("ble_provisioning")
             run_ble_provisioning(cfg, wdt=wdt)
             cfg = config.load_config()
             api = SnippenApiClient(

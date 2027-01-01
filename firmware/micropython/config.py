@@ -14,10 +14,12 @@ BOARD_PROFILES = {
     "esp32_s3_n16r8": {
         "name": "ESP32-S3 N16R8",
         "pin_boot_button": 0,
+        "pin_rgb_led": 48,
     },
     "lilygo_t_sim7670e": {
         "name": "Lilygo T-SIM7670E",
         "pin_boot_button": 0,
+        "pin_rgb_led": None,
     },
 }
 
@@ -47,6 +49,7 @@ WATCHDOG_TIMEOUT_SEC = 60
 PIN_BOOT_BUTTON = 0
 BUTTON_DEBOUNCE_MS = 50
 PROVISIONING_TIMEOUT_SEC = 300
+RGB_LED_BRIGHTNESS = 30
 
 # Firmware OTA Settings
 OTA_REPO = "jonasfh/snippen-doorman-service"
@@ -62,6 +65,8 @@ def get_default_config(board_profile: str = DEFAULT_BOARD_PROFILE) -> dict:
     return {
         "board_profile": profile_key,
         "pin_boot_button": profile["pin_boot_button"],
+        "pin_rgb_led": profile.get("pin_rgb_led"),
+        "rgb_led_brightness": RGB_LED_BRIGHTNESS,
         "button_debounce_ms": BUTTON_DEBOUNCE_MS,
         "provisioning_timeout_sec": PROVISIONING_TIMEOUT_SEC,
         "wifi_ssid": WIFI_SSID,
